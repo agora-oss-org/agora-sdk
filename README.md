@@ -6,11 +6,25 @@
 
 Agora gives developers a complete foundation for building social experiences - comments, votes, notifications, feeds, follows, lists, and more - without reinventing the wheel. Instead of wiring together a mix of libraries or building from scratch, Agora offers drop-in APIs, SDKs, and hooks that are production-ready out of the box.
 
-Built with a headless, TypeScript-first architecture, Agora fits seamlessly into your stack. Whether you're building a full social network or just need user comments on a blog post - Agora has you covered.
+Built with a headless, TypeScript-first architecture, Agora fits seamlessly into your stack.
+
+> ### 🔒 Agora is private by default
+>
+> **Nothing is readable without an account.** No anonymous reads, no search-engine indexing, no link
+> previews, no reading before signing up. This is the single deepest divergence from upstream
+> Replyke — which serves reads publicly — and it is deliberate and permanent.
+>
+> Agora is built for communities where members' posts must not be world-readable: support and
+> recovery spaces, private groups, member-only forums. If you want a public comment section on a
+> blog, **use [Replyke](https://github.com/replyke/monorepo) instead** — that's what it's for, and
+> Agora will fight you.
+>
+> See [Privacy model](#-privacy-model-private-by-default) for what this means in practice.
 
 ## Table of Contents
 
 - [Key Features](#key-features)
+- [Privacy model](#-privacy-model-private-by-default)
 - [Why Agora](#why-agora)
 - [Approach and Structure](#building-agora-a-layered-api-centric-approach)
 - [Packages](#packages)
@@ -35,8 +49,53 @@ Built with a headless, TypeScript-first architecture, Agora fits seamlessly into
 
 All features come with backend APIs and typed SDKs for React and React Native.
 
+## 🔒 Privacy model: private by default
+
+Upstream Replyke's product is the embeddable comment section: a reader lands on a blog, reads the
+discussion, and decides whether to join. **Anonymous reading is the point** — so Replyke's API
+serves reads publicly, and its SDK sends no credentials on read paths.
+
+**Agora inverts that.** Every content route requires a valid JWT. There is no anonymous reading of
+anything — entities, spaces, comments, reactions, profiles, follower lists. The only unauthenticated
+surface is the pre-sign-in door: sign-up/sign-in/token-refresh, the OAuth entry points, and the
+provider's project-config bootstrap.
+
+### What that buys you
+
+- **Members' posts aren't world-readable.** Nothing a member writes is visible to anyone without an
+  account on your server — the safety property that makes support, recovery, and other sensitive
+  communities possible at all.
+- **Not indexed, not previewed, not scraped.** Googlebot can't sign in, so nothing is indexed. No
+  link unfurls leaking content into a Slack channel. Casual scraping needs a real account, which
+  gives you a moderation lever: accounts can be suspended, anonymity can't.
+- **One enforcement point.** Privacy is enforced at the transport and the wall, not sprinkled through
+  ~150 hooks — so there's no hook that quietly forgets to authenticate.
+
+### What that costs you
+
+Be clear-eyed: **no SEO, no link previews, no read-before-you-join funnel.** A visitor cannot
+evaluate your community before committing to an account. For a public, growth-oriented community
+that's usually the wrong trade — for a private one it's the entire product.
+
+Lurking is fine, to be clear. Make an account and lurk all you like. What's excluded is the
+*anonymous* reader, not the passive one.
+
+### What it means for your app
+
+- Gate your UI on the existing `useAuth()` state — signed-out users should see your sign-in screen,
+  not a spinner over content that will never load.
+- A returning user's first requests **park** until the stored session is restored, then proceed with
+  a fresh token. You don't have to handle the boot race yourself.
+- Requires an Agora server with the auth wall enabled. Against an older server that still serves
+  reads publicly, the SDK is inert and backward-compatible.
+
+This is divergence **#8** — see [SYNCING.md](SYNCING.md) for the full engineering detail, and
+[CHANGELOG.md](CHANGELOG.md) `2.0.0` for the upgrade notes.
+
 ## Why Agora
 
+- **Private by default** - nothing is readable without an account; built for communities that need
+  to be closed, not discoverable
 - **Save months of work** - plug in battle-tested social primitives instead of reinventing them
 - **Headless first** - bring your own auth and UI
 - **Full TypeScript stack** - the same types flow from database to client hooks
@@ -50,7 +109,9 @@ You can think of Agora as having two core layers:
 
 ### 1. The API (Foundation)
 
-The base layer of Agora is its API, served by the [Agora server](https://github.com/jenova-marie/agora). Everything the system can do, you can do through the API - whether it's posting a comment, reporting content, creating a new entity, or updating a user profile. As long as you're authenticated for routes that require authentication, all functionality is accessible.
+The base layer of Agora is its API, served by the [Agora server](https://github.com/jenova-marie/agora). Everything the system can do, you can do through the API - whether it's posting a comment, reporting content, creating a new entity, or updating a user profile.
+
+The API is **private by default**: it sits behind an auth wall that requires a valid JWT on every route except an explicit pre-sign-in allowlist (see [Privacy model](#-privacy-model-private-by-default)). New routes are therefore authenticated unless someone deliberately opens them — the API fails closed, not open. The SDK handles the token for you: it attaches the current access token to every request, refreshes once on a `401`, and shares a single in-flight refresh across all request paths.
 
 The SDK points at your Agora server through `getApiBaseUrl()`, which defaults to `http://localhost:4000/v7`. Override it by passing the `baseUrl` prop to `AgoraProvider` — your app parses its own environment (e.g. `import.meta.env.VITE_API_BASE_URL`) and passes the resolved value in. (The SDK no longer auto-detects env vars itself; see [CHANGELOG.md](CHANGELOG.md).)
 
@@ -164,7 +225,7 @@ The bundled skill gives an agent:
 
 - the **provider → scope → hooks** mental model that unlocks ~150 hooks;
 - focused references for **auth, feeds & ranking, the comment + reaction core, chat, and spaces**;
-- the seven **fork divergences** from upstream Replyke — the `@agora-sdk/*` scope, the injected `baseUrl` prop, the `SignUpResult` signup flow, the entity `include` passthrough, the extra feed-ranking modes (`decay` / `gravity` / `wilson` / `bayesian`), the `emailRedirectTo` email-link origin (auto-detected on web, `AGORA_EMAIL_REDIRECT_TO` env-var override), and the `Agora*` public-API aliases.
+- the eight **fork divergences** from upstream Replyke — the `@agora-sdk/*` scope, the injected `baseUrl` prop, the `SignUpResult` signup flow, the entity `include` passthrough, the extra feed-ranking modes (`decay` / `gravity` / `wilson` / `bayesian`), the `emailRedirectTo` email-link origin (auto-detected on web, `AGORA_EMAIL_REDIRECT_TO` env-var override), the `Agora*` public-API aliases, and — most importantly — **JWT-required reads** (Agora is private by default; upstream's public-read patterns will not work here).
 
 It resolves API details from a bundled API-surface index and your own installed `.d.ts`, so it works **with no extra MCP server and no network access**.
 
@@ -179,16 +240,29 @@ Then just describe the task — e.g. *"add a comment section to this screen with
 
 ## Comparison With Alternatives
 
-|                     | **Agora** | Replyke | Disqus        | Supabase + DIY | Custom Build |
-| ------------------- | --------- | ------- | ------------- | -------------- | ------------ |
-| Open source         | ✔         | Partial | ✖             | ✔              | -            |
-| Full social toolkit | ✔         | ✔       | Comments only | ✖              | -            |
-| Self host           | ✔         | ✖       | Limited       | ✔              | ✔            |
-| React hooks         | ✔         | ✔       | ✖             | ✖              | -            |
+|                       | **Agora**      | Replyke      | Disqus        | Supabase + DIY | Custom Build |
+| --------------------- | -------------- | ------------ | ------------- | -------------- | ------------ |
+| Open source           | ✔              | Partial      | ✖             | ✔              | -            |
+| Full social toolkit   | ✔              | ✔            | Comments only | ✖              | -            |
+| Self host             | ✔              | ✖            | Limited       | ✔              | ✔            |
+| React hooks           | ✔              | ✔            | ✖             | ✖              | -            |
+| **Private by default** | **✔ enforced** | ✖ public reads | ✖ public reads | DIY            | -            |
+| Public/indexable content | ✖ by design | ✔            | ✔             | ✔              | ✔            |
+
+The last two rows are the real fork: **Agora and Replyke are for opposite jobs.** Replyke makes
+content public so strangers can read it; Agora makes it private so only members can. Pick by which
+of those your community needs — if you want your discussions on Google, you want Replyke.
 
 ## Documentation
 
-Agora's API surface mirrors upstream Replyke. Until Agora-specific docs are published, the upstream reference at [https://docs.replyke.com](https://docs.replyke.com) is the closest guide - keeping in mind that the package scope here is `@agora-sdk/*` and base URLs are driven by `getApiBaseUrl()`. See [SYNCING.md](SYNCING.md) for how this fork tracks upstream. Building with an AI agent? See [Claude Code Skills](#-claude-code-skills) above.
+Agora's API surface mirrors upstream Replyke. Until Agora-specific docs are published, the upstream reference at [https://docs.replyke.com](https://docs.replyke.com) is the closest guide - keeping in mind that the package scope here is `@agora-sdk/*` and base URLs are driven by `getApiBaseUrl()`.
+
+> ⚠️ **The upstream docs assume public reads.** Any Replyke guide that fetches content for a
+> signed-out visitor describes something Agora deliberately does not do — those requests `401` here.
+> Treat docs.replyke.com as accurate for shapes and hook signatures, and this README's
+> [Privacy model](#-privacy-model-private-by-default) as authoritative for who may read what.
+
+See [SYNCING.md](SYNCING.md) for how this fork tracks upstream. Building with an AI agent? See [Claude Code Skills](#-claude-code-skills) above.
 
 ## Contributing
 
