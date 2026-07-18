@@ -57,7 +57,7 @@ guessing. It stands independent of whether/when the upstream PR merges.
 
 ### Config (opt-in, off by default)
 
-Add a prop to `SublayProvider` (`packages/core`):
+Add a prop to the **web** `SublayProvider` override (`packages/react-js/src/index.tsx`):
 
 ```ts
 crossSubdomainSession?: {
@@ -85,29 +85,42 @@ security problem — it must be an explicit deployment decision.
   No access token (short-lived, minted per-app), no user object (re-fetched on exchange). `v` lets the
   format evolve.
 
-### Where the code lives
+### Where the code lives (revised — web package, not core)
 
-- A new **isolated, unit-testable** helper `packages/core/src/utils/crossSubdomainCookie.ts` —
-  read / write / clear, `typeof document` web-guarded, owns the JSON `{ v, projectId, refreshToken }`
-  contract and the attribute string. What it does, how you use it, and what it depends on are all
-  answerable without reading `useAccountSync`.
-- Wired into `useAccountSync`, which already web-guards its cross-tab `storage` listener (Phase D), so
-  the "web-only behavior inside a platform-agnostic hook" pattern is established.
-- The prop is threaded `SublayProvider → useAccountSync(storage, projectId, crossSubdomainSession?)`.
-  React Native / Expo never pass `cookieDomain` and `document` is undefined there, so the feature is
-  inert on native — **no platform-package (`react-native` / `expo`) changes required**.
+Exploring upstream's real structure showed `useAccountSync` is mounted by the **web-only**
+`packages/react-js/src/AccountManager.tsx` (`useAccountSync(webAccountStorage, projectId!)`), and
+react-js already ships its own `SublayProvider` override that injects `<AccountManager />`. Core's
+`SublayProvider` never calls `useAccountSync`. So the whole feature lives in **react-js**, which is
+where the web session machinery already is:
 
-### Behavior (inside the AccountManager / `useAccountSync` layer)
+- A new **isolated, unit-testable** helper `packages/react-js/src/crossSubdomainCookie.ts` —
+  read / write / clear, owns the JSON `{ v, projectId, refreshToken }` contract and the attribute
+  string. No `typeof document` guard needed: react-js is web-only, so `document` is always present.
+- Publish / adopt / clear orchestration in `AccountManager.tsx`, reading the store via primitives
+  core already exposes "for platform-specific hooks in react-js / react-native" (`useSublayDispatch`,
+  `useSublaySelector`, `requestNewAccessTokenThunk`, `setTokens`).
+- The prop is on the react-js `SublayProvider` override, passed to `<AccountManager
+  crossSubdomainSession={...} />`.
+- **Core change is limited to ~5 additive, backward-compatible store exports** it does not currently
+  re-export (`setRefreshToken`, `selectRefreshToken` from `authSlice`; `selectAccounts`,
+  `selectActiveAccountId`, `selectAccountsReady` from `accountsSlice`) — same section, same purpose as
+  the existing platform-hook exports. **No edit to `useAccountSync` or any platform-agnostic logic;
+  no `react-native` / `expo` changes.**
+
+### Behavior (in the web `AccountManager`, alongside `useAccountSync`)
 
 1. **Publish.** Whenever the active account's refresh token changes — initial sign-in and every
    rotation — write the cookie with the current active account's refresh token. This rides the
    existing Phase-C persist path, so rotation write-back is automatic.
-2. **Adopt.** On boot, if there is **no active account** in the account map but a cookie exists whose
-   `projectId` matches, exchange its `refreshToken` by dispatching `requestNewAccessTokenThunk`; on
-   success the normal thunk path stores rotated refresh + access + user and the account becomes active
+2. **Adopt.** On boot, once `useAccountSync` has loaded from storage (`accountsReady`), if there is
+   **no active account** but a cookie exists whose `projectId` matches: seed the cookie's refresh
+   token into auth state (`setTokens` / `setRefreshToken`) — because `requestNewAccessTokenThunk`
+   reads the refresh token **from state** (`state.sublay.auth.refreshToken`), not from an argument —
+   then dispatch `requestNewAccessTokenThunk({ projectId })`. On success the normal thunk path stores
+   rotated refresh + access + user and `useAccountSync`'s own Phase B upserts/activates the account
    (which re-publishes the cookie). On failure (revoked / reused / expired), **clear the cookie** and
-   fall through to the unauthenticated state. Adoption is an async boot step layered onto Phase A — it
-   goes *through* the store/thunk path, not around it, so it does not race the desync guard.
+   fall through to the unauthenticated state. Adoption goes *through* the store/thunk path, not around
+   it, so it does not race `useAccountSync`'s desync guard.
 3. **Clear.** On sign-out clear the cookie alongside clearing local accounts. (Sign-out already
    revokes the refresh token server-side.)
 4. **Active-account switch (multi-account).** The cookie tracks **only the active account**; switching
@@ -186,6 +199,7 @@ own `setSession` / `patchTokens` / logout, write/clear the cookie. Same name, do
    unauthenticated on its next load.
 5. The cookie value matches the documented `{ v, projectId, refreshToken }` contract with
    `Secure; SameSite=Lax; Domain=<configured>`.
-6. The `crossSubdomainCookie.ts` helper has unit tests covering write/read/clear, malformed-value
-   tolerance, and the web-guard (no `document` → inert).
+6. The `packages/react-js/src/crossSubdomainCookie.ts` helper has unit tests covering write/read/clear
+   and malformed-value tolerance; core adds only additive store exports (no `useAccountSync` edit),
+   and `react-native` / `expo` are untouched.
 7. Deliverable B (the agora contract doc) is committed on `agora` with a CHANGELOG entry.
