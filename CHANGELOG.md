@@ -12,6 +12,18 @@ describe how the `@agora-sdk/*` packages diverge from upstream. See
 ## [Unreleased]
 
 ### Fixed
+- **`useUserMentions`: four fixes** (found building a React Native composer).
+  - A mention typed at the start of a new line was never detected: the word before the cursor
+    ended only at a space, not at any whitespace.
+  - `handleMentionClick` replaced the first `@partial` anywhere in the content, so the wrong
+    word was rewritten when the same partial appeared earlier. It now replaces the word at the
+    cursor, and **returns the new cursor position** (was `void`) so a controlled input can
+    place the caret.
+  - A mention stayed in `mentions` after its `@username` was edited out of the content, so a
+    post notified someone it no longer named. It is now dropped when an edit removes it; a
+    mention added by hand with `addMention` before any text is kept.
+  - `mentionSuggestions` offered users with no username, and picking one threw. They are no
+    longer offered.
 - **`@agora-sdk/expo` and `@agora-sdk/react-native`: the root provider now takes `baseUrl`**
   (divergence #1). Their `ReplykeProvider` / `AgoraProvider` overrides accepted only `projectId`,
   `signedToken` and `children` and never forwarded a base URL to core, and there is no public
