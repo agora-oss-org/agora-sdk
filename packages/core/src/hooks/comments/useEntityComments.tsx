@@ -1,3 +1,7 @@
+// Modified from the original @replyke/core source.
+// Modifications Copyright 2026 Jenova Marie — loadMore sends `include` like page 1 does; exposes
+// updateCommentInTree (divergence #9).
+// Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Comment, CommentIncludeParam } from "../../interfaces/models/Comment";
 import useFetchManyComments from "./useFetchManyComments";
@@ -7,6 +11,7 @@ import { EntityCommentsTree } from "../../interfaces/EntityCommentsTree";
 import { addCommentsToTree as addCommentsToTreeHandler } from "../../helpers/addCommentsToTree";
 import { removeCommentFromTree as removeCommentFromTreeHandler } from "../../helpers/removeCommentFromTree";
 import { markCommentAsDeletedInTree as markCommentAsDeletedInTreeHandler } from "../../helpers/markCommentAsDeletedInTree";
+import { updateCommentInTree as updateCommentInTreeHandler } from "../../helpers/updateCommentInTree";
 import { SpaceReputationContextParams } from "../../interfaces/SpaceReputation";
 
 export interface UseEntityCommentsProps extends SpaceReputationContextParams {
@@ -36,6 +41,8 @@ export interface UseEntityCommentsValues {
   ) => void;
   removeCommentFromTree: ({ commentId }: { commentId: string }) => void;
   markCommentAsDeleted: ({ commentId }: { commentId: string }) => void;
+  /** Put an edited comment's new fields into the tree. */
+  updateCommentInTree: (comment: Comment) => void;
 }
 
 function useEntityComments(
@@ -117,6 +124,12 @@ function useEntityComments(
     [setEntityCommentsTree]
   );
 
+  const updateCommentInTree = useCallback((comment: Comment) => {
+    setEntityCommentsTree((prevTree) =>
+      updateCommentInTreeHandler(prevTree, comment)
+    );
+  }, []);
+
   const resetComments = useCallback(async () => {
     if (!entityId) {
       return;
@@ -184,6 +197,9 @@ function useEntityComments(
           sortBy,
           sortDir,
           limit,
+          // Page 1 asks for it; without it here, comments from page 2 on
+          // arrive with no author.
+          include,
           ...reputation,
         });
 
@@ -221,6 +237,7 @@ function useEntityComments(
     addCommentsToTree,
     removeCommentFromTree,
     markCommentAsDeleted,
+    updateCommentInTree,
   };
 }
 

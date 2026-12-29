@@ -23,8 +23,30 @@ describe how the `@agora-sdk/*` packages diverge from upstream. See
   no timeout, so a server that never answered hung a request for good, boot included. Uploads
   (`FormData` bodies) are exempt, and a request's own `timeout` wins. `setRequestTimeout(ms)`
   changes it (`0` turns it off); `getRequestTimeout()` reads it.
+- **`useReplies` returns `hasMore` and `loadMore()`** (part of the `useReplies` fix below —
+  divergence #9). Page 0 still means "nothing fetched", and `loadMore()` is how to start.
 
 ### Fixed
+
+- **`useReplies` works.** It never sent the entity's id, so every reply fetch was refused
+  with `400 comments/missing-entity-id`; it now reads the id from the comment section. Its
+  effect ran after an early return, so a comment arriving in the tree after the first render
+  changed the hook count and crashed; and mounted outside a `CommentSectionProvider` it threw.
+  A page that fails is asked for again instead of being skipped. (Divergence #9.)
+- **A deleted reply kept showing its text.** `deleteComment` blanked the comment under its own
+  id but not the copy in its parent's `replies`, which is what `useReplies` returns.
+  (Divergence #9.)
+- **Editing a comment through the comment section now shows.** `updateComment` sent the
+  edit and then only logged "Implement!": the thread kept the old text until a refetch. It
+  now puts the server's answer into the tree (both copies of a reply, keeping the author and
+  the reader's own reaction, which the answer omits) and resolves to the updated comment, or
+  `undefined` on failure, where it used to resolve to nothing either way. (Divergence #9.)
+- **Comments past the first page had no author.** `useEntityComments` sent `include` only
+  with page 1, so `loadMore()` returned comments without their `user`.
+  (Divergence #9.)
+- **`createComment` threw on a one-character comment** when no `commentTooShortCallback` was
+  given. `removeCommentFromTree` no longer throws for a comment that is not in the tree.
+  (Divergence #9.)
 - **`useUserMentions`: four fixes** (found building a React Native composer).
   - A mention typed at the start of a new line was never detected: the word before the cursor
     ended only at a space, not at any whitespace.

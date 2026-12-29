@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach, vi } from "vitest";
 import { act, waitFor } from "@testing-library/react";
 
 import { resetAxiosMocks } from "../../test-utils";
-import { renderWithCommentSection, makeComment } from "./testHelpers";
+import { renderWithCommentSection, makeComment, makeEntity } from "./testHelpers";
 import useReplies from "./useReplies";
 import type { EntityCommentsTree } from "../../interfaces/EntityCommentsTree";
 import type { PaginatedResponse } from "../../interfaces/PaginatedResponse";
@@ -13,6 +13,7 @@ afterEach(() => {
 });
 
 const VALID_COMMENT_ID = "11111111-1111-4111-8111-111111111111";
+const ENTITY_ID = "22222222-2222-4222-8222-222222222222";
 
 function makePage(comments: Comment[]): PaginatedResponse<Comment> {
   return {
@@ -83,7 +84,13 @@ describe("useReplies", () => {
 
     const { result, axiosPrivate } = renderWithCommentSection(
       () => useReplies({ commentId: VALID_COMMENT_ID, sortBy: "new" }),
-      { commentSectionValue: { entityCommentsTree, addCommentsToTree } },
+      {
+        commentSectionValue: {
+          entityCommentsTree,
+          addCommentsToTree,
+          entity: makeEntity({ id: ENTITY_ID }),
+        },
+      },
     );
 
     const fetchedReply = makeComment({ id: "reply-1", parentId: VALID_COMMENT_ID });
@@ -123,5 +130,105 @@ describe("useReplies", () => {
     });
 
     expect(axiosPrivate.calls("get")).toHaveLength(0);
+  });
+
+  it("sends the entity's id, which the server requires on every comment listing", async () => {
+    const entityCommentsTree: EntityCommentsTree = {
+      [VALID_COMMENT_ID]: {
+        comment: makeComment({ id: VALID_COMMENT_ID, repliesCount: 1 }),
+        new: false,
+        replies: {},
+      },
+    };
+
+    const { result, axiosPrivate } = renderWithCommentSection(
+      () => useReplies({ commentId: VALID_COMMENT_ID, sortBy: "createdAt", sortDir: "asc" }),
+      {
+        commentSectionValue: {
+          entityCommentsTree,
+          addCommentsToTree: vi.fn(),
+          entity: makeEntity({ id: ENTITY_ID }),
+        },
+      },
+    );
+    axiosPrivate.mockResponse("get", makePage([]));
+
+    expect(result.current.hasMore).toBe(true);
+    act(() => {
+      result.current.loadMore();
+    });
+
+    await waitFor(() => expect(result.current.hasMore).toBe(false));
+    const [call] = axiosPrivate.calls("get");
+    expect(call.config?.params).toMatchObject({
+      entityId: ENTITY_ID,
+      parentId: VALID_COMMENT_ID,
+      page: 1,
+    });
+  });
+
+  it("asks for the same page again after a failed load", async () => {
+    const entityCommentsTree: EntityCommentsTree = {
+      [VALID_COMMENT_ID]: {
+        comment: makeComment({ id: VALID_COMMENT_ID, repliesCount: 2 }),
+        new: false,
+        replies: {},
+      },
+    };
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const { result, axiosPrivate } = renderWithCommentSection(
+      () => useReplies({ commentId: VALID_COMMENT_ID, sortBy: "createdAt" }),
+      {
+        commentSectionValue: {
+          entityCommentsTree,
+          addCommentsToTree: vi.fn(),
+          entity: makeEntity({ id: ENTITY_ID }),
+        },
+      },
+    );
+
+    axiosPrivate.mockError("get", 500);
+    act(() => {
+      result.current.loadMore();
+    });
+    await waitFor(() => expect(result.current.page).toBe(0));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    axiosPrivate.mockResponse("get", makePage([]));
+    act(() => {
+      result.current.loadMore();
+    });
+    await waitFor(() => expect(axiosPrivate.calls("get")).toHaveLength(2));
+
+    expect(axiosPrivate.calls("get").map((c) => c.config?.params.page)).toEqual([1, 1]);
+    errorSpy.mockRestore();
+  });
+
+  it("keeps its hook count when the comment arrives in the tree after the first render", () => {
+    let tree: EntityCommentsTree = {};
+    const value = { addCommentsToTree: vi.fn(), entity: makeEntity({ id: ENTITY_ID }) };
+
+    const { result, rerender } = renderWithCommentSection(
+      () => useReplies({ commentId: VALID_COMMENT_ID, sortBy: "createdAt" }),
+      {
+        commentSectionValue: {
+          ...value,
+          get entityCommentsTree() {
+            return tree;
+          },
+        },
+      },
+    );
+    expect(result.current.replies).toEqual([]);
+
+    tree = {
+      [VALID_COMMENT_ID]: {
+        comment: makeComment({ id: VALID_COMMENT_ID }),
+        new: false,
+        replies: {},
+      },
+    };
+    expect(() => rerender()).not.toThrow();
   });
 });

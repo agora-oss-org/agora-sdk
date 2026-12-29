@@ -1,3 +1,8 @@
+// Modified from the original @replyke/core source.
+// Modifications Copyright 2026 Jenova Marie — updateComment puts the edit into the tree and
+// resolves to the updated comment; commentTooShortCallback is optional at the call site
+// (divergence #9).
+// Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Comment, GifData } from "../../interfaces/models/Comment";
 import { EntityCommentsTree } from "../../interfaces/EntityCommentsTree";
@@ -98,7 +103,11 @@ export interface UseCommentSectionDataValues {
   handleShallowReply: (comment: Comment) => void;
 
   createComment: (props: CommentSectionCreateCommentProps) => Promise<Comment | undefined>;
-  updateComment: (props: CommentSectionUpdateCommentProps) => Promise<void>;
+  /**
+   * Resolves to the updated comment, already put into the tree, or to
+   * `undefined` when the update failed (the failure is logged, not thrown).
+   */
+  updateComment: (props: CommentSectionUpdateCommentProps) => Promise<Comment | undefined>;
   deleteComment: (props: CommentSectionDeleteCommentProps) => Promise<void>;
 }
 
@@ -150,6 +159,7 @@ function useCommentSectionData(
     addCommentsToTree,
     removeCommentFromTree,
     markCommentAsDeleted,
+    updateCommentInTree,
   } = useEntityComments({
     entityId: entity?.id,
     defaultSortBy,
@@ -240,7 +250,8 @@ function useCommentSectionData(
       }
 
       if (!gif && (!content || content.length <= 1)) {
-        callbacks?.commentTooShortCallback();
+        // Optional, like the other callbacks: without one this used to throw.
+        callbacks?.commentTooShortCallback?.();
         return;
       }
 
@@ -392,14 +403,14 @@ function useCommentSectionData(
       try {
         const updatedComment = await updateComment({ commentId, content });
 
-        if (updatedComment) {
-          console.log("update comment in tree. Implement!");
-        }
+        if (updatedComment) updateCommentInTree(updatedComment);
+        return updatedComment;
       } catch (err) {
         handleError(err, "Failed to update comment");
+        return undefined;
       }
     },
-    [updateComment],
+    [updateComment, updateCommentInTree],
   );
 
   useEffect(() => {

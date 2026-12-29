@@ -213,6 +213,57 @@ describe("useCommentSectionData", () => {
     expect(call.body).toEqual({ content: "updated" });
   });
 
+  it("shows an edit in the thread and resolves to the updated comment", async () => {
+    const entity = makeEntity({ id: "entity-1" });
+    const existing = makeComment({ id: "comment-1", entityId: "entity-1", content: "before" });
+
+    const { result, axiosPrivate } = renderHookWithAxios(
+      () => useCommentSectionData({ entity }),
+      {
+        beforeRender: ({ axiosPrivate }) =>
+          axiosPrivate.mockResponse("get", {
+            ...emptyCommentsPage(),
+            data: [existing],
+          }),
+      },
+    );
+    await waitFor(() => expect(result.current.comments).toHaveLength(1));
+
+    axiosPrivate.mockResponse("patch", { ...existing, content: "after" });
+    let returned: unknown;
+    await act(async () => {
+      returned = await result.current.updateComment({ commentId: "comment-1", content: "after" });
+    });
+
+    expect(result.current.comments[0].content).toBe("after");
+    expect(returned).toMatchObject({ id: "comment-1", content: "after" });
+  });
+
+  it("resolves to undefined when an edit fails, and leaves the thread as it was", async () => {
+    const entity = makeEntity({ id: "entity-1" });
+    const existing = makeComment({ id: "comment-1", entityId: "entity-1", content: "before" });
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const { result, axiosPrivate } = renderHookWithAxios(
+      () => useCommentSectionData({ entity }),
+      {
+        beforeRender: ({ axiosPrivate }) =>
+          axiosPrivate.mockResponse("get", { ...emptyCommentsPage(), data: [existing] }),
+      },
+    );
+    await waitFor(() => expect(result.current.comments).toHaveLength(1));
+
+    axiosPrivate.mockError("patch", 500);
+    let returned: unknown = "unset";
+    await act(async () => {
+      returned = await result.current.updateComment({ commentId: "comment-1", content: "after" });
+    });
+
+    expect(returned).toBeUndefined();
+    expect(result.current.comments[0].content).toBe("before");
+    errorSpy.mockRestore();
+  });
+
   it("fetches and exposes a highlighted comment by ID", async () => {
     const targetComment = makeComment({ id: "comment-1" });
 

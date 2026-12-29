@@ -2,7 +2,9 @@
 
 ## 1. `useReplies` never sends `entityId` — every reply fetch 400s
 
-**Status:** Open. Reproduced live against `@agora-sdk/core@2.0.0` + agora-server (v7).
+**Status:** Fixed on `agora` (unreleased — see CHANGELOG `[Unreleased]` and SYNCING.md #9). The fix
+went further than the one line proposed below: it also fixes the hook-order crash and adds
+`hasMore` / `loadMore()`. Reproduced live against `@agora-sdk/core@2.0.0` + agora-server (v7).
 **Impact:** `useReplies` is non-functional against the server for **all** consumers. No caller-side
 workaround exists.
 **Fix size:** One line, no signature change, no breaking change.
