@@ -24,6 +24,9 @@ describe how the `@agora-sdk/*` packages diverge from upstream. See
     mention added by hand with `addMention` before any text is kept.
   - `mentionSuggestions` offered users with no username, and picking one threw. They are no
     longer offered.
+- **`useEntityList().createEntity` now takes `mentions`.** The standalone `useCreateEntity`
+  already did; the list's version dropped them, so a post created through a list could not
+  notify anyone.
 - **`@agora-sdk/expo` and `@agora-sdk/react-native`: the root provider now takes `baseUrl`**
   (divergence #1). Their `ReplykeProvider` / `AgoraProvider` overrides accepted only `projectId`,
   `signedToken` and `children` and never forwarded a base URL to core, and there is no public

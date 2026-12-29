@@ -5,6 +5,7 @@
 import { baseApi } from "./baseApi";
 import type { PaginatedResponse } from "../../interfaces/PaginatedResponse";
 import type { Entity, EntityIncludeParam } from "../../interfaces/models/Entity";
+import type { Mention } from "../../interfaces/models/Mention";
 import type { EntityListSortByOptions, SortByReaction, SortDirection, SortType } from "../../interfaces/EntityListSortByOptions";
 import { validateSortBy } from "../../interfaces/EntityListSortByOptions";
 import type { TimeFrame } from "../../interfaces/TimeFrame";
@@ -120,6 +121,7 @@ interface CreateEntityParams {
   content?: string;
   attachments?: Record<string, any>[];
   keywords?: string[];
+  mentions?: Mention[];
   location?: {
     latitude: number;
     longitude: number;

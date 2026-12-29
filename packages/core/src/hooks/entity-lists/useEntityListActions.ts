@@ -16,6 +16,7 @@ import {
 import { handleError as handleErrorUtil } from "../../utils/handleError";
 import useProject from "../projects/useProject";
 import type { Entity, EntityIncludeParam } from "../../interfaces/models/Entity";
+import type { Mention } from "../../interfaces/models/Mention";
 import type { EntityListSortByOptions, SortByReaction, SortDirection, SortType } from "../../interfaces/EntityListSortByOptions";
 import type { TimeFrame } from "../../interfaces/TimeFrame";
 import type { LocationFilters } from "../../interfaces/entity-filters/LocationFilters";
@@ -69,6 +70,7 @@ interface CreateEntityOptions {
   content?: string;
   attachments?: Record<string, any>[];
   keywords?: string[];
+  mentions?: Mention[];
   location?: {
     latitude: number;
     longitude: number;
@@ -202,6 +204,7 @@ export function useEntityListActions(): UseEntityListActionsValues {
           content: options.content,
           attachments: options.attachments,
           keywords: options.keywords,
+          mentions: options.mentions,
           location: options.location,
           metadata: options.metadata,
           sourceId: options.sourceId,

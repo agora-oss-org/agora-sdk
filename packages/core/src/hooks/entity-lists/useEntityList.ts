@@ -24,6 +24,7 @@ import useInfusedData from "./useInfusedData";
 import useEntityListActions from "./useEntityListActions";
 
 import { Entity } from "../../interfaces/models/Entity";
+import type { Mention } from "../../interfaces/models/Mention";
 import { EntityListSortByOptions, SortByReaction, SortDirection, SortType } from "../../interfaces/EntityListSortByOptions";
 import { LocationFilters } from "../../interfaces/entity-filters/LocationFilters";
 import { TimeFrame } from "../../interfaces/TimeFrame";
@@ -46,6 +47,8 @@ export interface EntityListCreateEntityProps {
   content?: string;
   attachments?: Record<string, any>[];
   keywords?: string[];
+  /** Users (and spaces) the entity mentions; the server notifies them. */
+  mentions?: Mention[];
   location?: {
     latitude: number;
     longitude: number;
