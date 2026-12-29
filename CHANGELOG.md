@@ -11,6 +11,14 @@ describe how the `@agora-sdk/*` packages diverge from upstream. See
 
 ## [Unreleased]
 
+### Fixed
+- **`@agora-sdk/expo` and `@agora-sdk/react-native`: the root provider now takes `baseUrl`**
+  (divergence #1). Their `ReplykeProvider` / `AgoraProvider` overrides accepted only `projectId`,
+  `signedToken` and `children` and never forwarded a base URL to core, and there is no public
+  setter, so a native app was stuck on the `http://localhost:4000/v7` default. They now accept
+  `baseUrl` and pass it through, exactly as `@agora-sdk/react-js` does. Omitting it keeps the
+  default, so existing apps are unaffected.
+
 ## [2.0.0] - 2026-07-17
 
 ### Changed

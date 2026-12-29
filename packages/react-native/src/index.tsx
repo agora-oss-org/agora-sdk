@@ -12,10 +12,14 @@ export { reactNativePushTokenAdapter } from "./PushTokenAdapter";
 export const ReplykeProvider: React.FC<{
   projectId: string;
   signedToken?: string | null | undefined;
+  /** Agora server base URL incl. /v7 (e.g. https://host/v7). Defaults to http://localhost:4000/v7.
+   *  Agora divergence #1: forwarded to core's provider, as the web package does. Without it a
+   *  native app had no way to leave the localhost default (there is no public setter). */
+  baseUrl?: string;
   children: React.ReactNode;
-}> = ({ projectId, signedToken, children }) => {
+}> = ({ projectId, signedToken, baseUrl, children }) => {
   return (
-    <OriginalReplykeProvider projectId={projectId} signedToken={signedToken}>
+    <OriginalReplykeProvider projectId={projectId} signedToken={signedToken} baseUrl={baseUrl}>
       <>
         <AccountManager />
         {children}
