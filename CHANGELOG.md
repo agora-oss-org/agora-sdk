@@ -54,6 +54,9 @@ Merged upstream `main` at v7.13.5 (was v7.8.2; 765 commits). See SYNCING.md.
 
 ### Added
 
+- **`useSpaceData()` / `useSpace()` return `membershipLoading`, `isRejected`, `errorStatus` and
+  `refresh()`**, and `useSpacePermissions()` returns `isRejected` (part of the space-membership
+  fix below — divergence #13, see SYNCING.md).
 - **`useUnreadAppNotificationsCount()`** returns the unread notification count alone
   (`{ unreadCount, refresh }`), for a badge that should not load the whole list. Divergence from
   upstream — see SYNCING.md #12.
@@ -84,6 +87,21 @@ Merged upstream `main` at v7.13.5 (was v7.8.2; 765 commits). See SYNCING.md.
   still said three) and spells out what a fix in a stock upstream file owes. No behavior change.
 
 ### Fixed
+
+- **`useSpaceData()` / `useSpace()` now know the user's membership against the Agora server**
+  (divergence #13, see SYNCING.md). The permission flags were computed from
+  `space.memberPermissions`, which the Agora server does not send with a space, so `isMember`,
+  `isAdmin`, `canPost`, `isPending` and `isBanned` were always the non-member answer, for
+  members and owners too. When the field is absent the hook asks `membership/me` once and uses
+  the server's answer. New values: `membershipLoading` (wait for false before acting on the
+  flags), `isRejected` (a declined join request), `errorStatus` (the HTTP status behind
+  `error`, so a 404 can be told from a failure worth retrying) and `refresh()`.
+- **`joinSpace()` / `leaveSpace()` from `useSpaceData()` reject when the request fails.**
+  **Breaking** for a caller that relied on them never throwing: they set `error` and swallowed
+  the failure, so a failed join looked like a successful one.
+- A request to join a space that approves requests no longer adds one to `membersCount`, and
+  taking a pending request back no longer subtracts one.
+- A space that fails to load is requested once, not twice.
 
 The comment-thread, mention and notification fixes below are bugs in upstream Replyke itself, fixed here in
 files that were stock upstream until now: together they are **divergence #9** (see SYNCING.md #9),

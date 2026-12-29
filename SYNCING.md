@@ -14,7 +14,7 @@ upstream's improvements painless.
 | **`main`** | mirrors `upstream/main` verbatim — **keep upstream's names (now `@sublay/*`, formerly `@replyke/*`), no edits** |
 | **`agora`** | our working branch — `@agora-sdk/*` scope + the base-URL repoint. Pushed to `origin` + `github`. |
 
-## What diverges from upstream (twelve things)
+## What diverges from upstream (thirteen things)
 
 1. **Base-URL repoint** — committed code on `agora`, 4 files:
    `core/src/utils/env.ts` (`getApiBaseUrl()` default), `core/src/config/axios.ts`
@@ -281,6 +281,24 @@ upstream's improvements painless.
 
     Additive: a new file cannot conflict, and the export lines only do if upstream edits the same
     export block. Upstream-PR candidate.
+13. **Space membership from `membership/me`** — hand edits in 3 files that were stock upstream
+    (newly headed), plus their tests:
+    - `core/src/hooks/spaces/useSpaceData.tsx`: upstream computes every permission flag from
+      `space.memberPermissions`. The Agora server's single-space answer has no such field (only
+      `isMember`, true for any membership row), so every flag read "not a member", for members
+      and owners too. When the field is absent the hook now asks `GET /spaces/:id/membership/me`
+      and stores the answer on the space; a server that sends the field gets no second request.
+      Also here: `membershipLoading`, `isRejected`, `errorStatus` (the HTTP status behind
+      `error`) and `refresh()` are new values; `joinSpace` / `leaveSpace` now reject on failure
+      (they swallowed it); a pending request no longer moves the member count; a failed fetch
+      is asked once, not twice.
+    - `core/src/hooks/spaces/useSpacePermissions.tsx`: `isRejected`.
+    - `core/src/interfaces/models/Space.ts`: `"rejected"` in `SpaceMemberPermissions.status`,
+      and `JoinSpaceResponse.membership.status` widened to what the server can answer.
+
+    `useSpace()` / `SpaceProvider` pass the hook's values through, so they gain the same. The
+    rejecting `joinSpace` / `leaveSpace` is the one breaking change. Server-side alternative:
+    send `memberPermissions` with `GET /spaces/:id`, after which the extra request never fires.
 
 ### Previously diverged, now dissolved into upstream
 
@@ -392,7 +410,8 @@ of work. Of the #8 files only `useAxiosPrivate.ts` holds much upstream code; `ax
 upstream and effectively all ours, so upstream can rarely conflict with its internals. Divergence #9 adds the comment-thread and
 mention files to that surface (`useReplies.tsx` most of all) until upstream fixes the same bugs;
 #10 and #11 sit in files that were already on it, plus `authSlice.ts`; #9's notification fix adds
-the three app-notification files, and #12 is a new file plus export lines.
+the three app-notification files, #12 is a new file plus export lines, and #13 adds the three
+space files (`useSpaceData.tsx` most of all).
 
 Each sync may also require adapting a handful of merged-in upstream **test fixtures** — because
 agora runs `tsc` over tests (upstream uses vitest/esbuild, which skips typechecking) and because

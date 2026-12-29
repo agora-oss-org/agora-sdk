@@ -1,3 +1,7 @@
+// Modified from the original @replyke/core source.
+// Modifications Copyright 2026 Jenova Marie — adds the "rejected" membership status to
+// SpaceMemberPermissions and JoinSpaceResponse (divergence #13).
+// Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 import { PaginatedResponse, PaginationMetadata } from "../PaginatedResponse";
 import { File } from "./File";
 
@@ -12,7 +16,9 @@ export interface SpaceMemberPermissions {
   isAdmin: boolean;
   isModerator: boolean;
   isMember: boolean;
-  status: "pending" | "active" | "banned" | null;
+  // "rejected" (a declined join request) added 2026-12-29: the server keeps that row and
+  // reports it from membership/me. See SYNCING.md #13.
+  status: "pending" | "active" | "banned" | "rejected" | null;
   canPost: boolean;
   canModerate: boolean;
   canRead: boolean;
@@ -113,7 +119,9 @@ export interface JoinSpaceResponse {
     spaceId: string;
     userId: string;
     role: "member";
-    status: "pending" | "active";
+    // The server answers an existing row unchanged (its insert is on-conflict-do-nothing),
+    // so a banned or declined person who joins again gets their old status back.
+    status: "pending" | "active" | "banned" | "rejected";
     joinedAt: string;
   };
 }

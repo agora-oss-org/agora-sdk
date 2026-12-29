@@ -1,3 +1,6 @@
+// Modified from the original @replyke/core source.
+// Modifications Copyright 2026 Jenova Marie — adds isRejected (divergence #13).
+// Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 import { useMemo } from "react";
 import {
   SpaceMemberPermissions,
@@ -20,6 +23,8 @@ export interface UseSpacePermissionsValues {
   canRead: boolean;
   isPending: boolean;
   isBanned: boolean;
+  /** A join request the space's team declined. */
+  isRejected: boolean;
 }
 
 function useSpacePermissions({
@@ -39,6 +44,7 @@ function useSpacePermissions({
         canRead: readingPermission === "anyone",
         isPending: false,
         isBanned: false,
+        isRejected: false,
       };
     }
 
@@ -53,6 +59,7 @@ function useSpacePermissions({
       canRead: memberPermissions.canRead,
       isPending: memberPermissions.status === "pending",
       isBanned: memberPermissions.status === "banned",
+      isRejected: memberPermissions.status === "rejected",
     };
   }, [memberPermissions, postingPermission, readingPermission]);
 }

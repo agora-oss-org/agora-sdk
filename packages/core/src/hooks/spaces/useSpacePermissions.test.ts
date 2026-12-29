@@ -36,6 +36,7 @@ describe("useSpacePermissions", () => {
       canRead: true,
       isPending: false,
       isBanned: false,
+      isRejected: false,
     });
   });
 
@@ -87,5 +88,20 @@ describe("useSpacePermissions", () => {
       }),
     );
     expect(bannedResult.current.isBanned).toBe(true);
+    expect(bannedResult.current.isRejected).toBe(false);
+  });
+
+  // Agora divergence (#13): the server keeps a declined join request and reports it.
+  it("derives isRejected from a declined join request", () => {
+    const { result } = renderHook(() =>
+      useSpacePermissions({
+        memberPermissions: makePermissions({ status: "rejected", isMember: false, canPost: false, canRead: false }),
+        postingPermission: "members",
+      }),
+    );
+    expect(result.current.isRejected).toBe(true);
+    expect(result.current.isPending).toBe(false);
+    expect(result.current.isBanned).toBe(false);
+    expect(result.current.isMember).toBe(false);
   });
 });

@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Agora is a fork of [replyke/monorepo](https://github.com/replyke/monorepo), rescoped to
 `@agora-sdk/*` and repointed at an [Agora server](https://github.com/jenova-marie/agora). The
 fork's entire value is that its divergence from upstream is **tiny and documented**, which keeps
-upstream merges cheap. Before editing, understand the branch model and the twelve divergences —
+upstream merges cheap. Before editing, understand the branch model and the thirteen divergences —
 full detail is in [SYNCING.md](SYNCING.md); contributor-facing rules are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 **Branches:**
@@ -17,7 +17,7 @@ full detail is in [SYNCING.md](SYNCING.md); contributor-facing rules are in [CON
 | `main` | Mirrors `upstream/main` **verbatim** — original `@replyke/*` names, **no edits**. Never commit fork work here. |
 | `agora` | The working branch and repo default. `@agora-sdk/*` scope + the Agora changes. All work and PRs land here. |
 
-**The only things that diverge from upstream — keep edits within these, don't add new fork points (twelve total):**
+**The only things that diverge from upstream — keep edits within these, don't add new fork points (thirteen total):**
 
 1. **Base-URL repoint** (4 files: `core/src/utils/env.ts`, `core/src/config/axios.ts`,
    `core/src/context/chat-context.tsx`, `core/src/hooks/auth/oauthCore.ts` — the OAuth helper
@@ -98,6 +98,13 @@ full detail is in [SYNCING.md](SYNCING.md); contributor-facing rules are in [CON
 12. **Unread-count badge hook** (new `hooks/app-notifications/useUnreadAppNotificationsCount.ts` +
     export lines in `hooks/app-notifications/index.ts` and `core/src/index.ts`): `{ unreadCount,
     refresh }` for a badge, without loading the notification list. Additive. See SYNCING.md #12.
+13. **Space membership from `membership/me`** (3 files — `hooks/spaces/useSpaceData.tsx`,
+    `hooks/spaces/useSpacePermissions.tsx`, `interfaces/models/Space.ts`): upstream computes the
+    space permission flags from `space.memberPermissions`, which the Agora server does not send
+    with a space, so every flag read "not a member". When the field is absent `useSpaceData` asks
+    `GET /spaces/:id/membership/me` once. Also adds `membershipLoading`, `isRejected`,
+    `errorStatus` and `refresh()`; `joinSpace` / `leaveSpace` now reject on failure
+    (**breaking**). Goes away if the server sends `memberPermissions`. See SYNCING.md #13.
 
 A bug fix in a stock upstream file **is** a new fork point: give the file the header, record it under
 SYNCING.md #9 (or a new number if it is not an upstream bug), and tag its CHANGELOG bullet.
