@@ -38,21 +38,40 @@ that delta small is what makes upstream merges cheap, so the branch model matter
 **Open every pull request against the `agora` branch, never `main`.** A PR to `main` breaks the
 sync model and will be redirected.
 
-Three things — and only these three — diverge from upstream. Respect them when editing:
+Twelve things — and only these — diverge from upstream. [SYNCING.md](SYNCING.md) is the
+authoritative list, with file paths; in short:
 
-1. **Base-URL repoint** (4 files) — the SDK reads its API base URL from the `baseUrl` prop via
-   `getApiBaseUrl()`, not from env-var auto-detection. If you touch these, keep upstream's
+1. **Base-URL repoint** — the SDK reads its API base URL from the `baseUrl` prop via
+   `getApiBaseUrl()`, not from env-var auto-detection. If you touch these files, keep upstream's
    surrounding logic intact.
-2. **The `@replyke/*` → `@agora-sdk/*` rename is scripted, not hand-edited.** It's produced by
-   `./rename-to-agora.sh` (idempotent). **Don't manually rename imports** — if you add code that
-   references `@replyke/*` while merging upstream, let the script convert it.
-3. **Auth-flow behavior** (4 files) — `SignUpResult`, always-clear-on-sign-out, the account-map
-   guard, and the reactive refresh keyed on **401** (not upstream's 403, since Agora returns 401 on
-   token expiry). These files carry a `Modified from original @replyke/core` header
-   (Apache-2.0 §4(b)) — **preserve that header** and keep edits surgical.
+2. **The scope and identifier rename is scripted, not hand-edited.** `./rename-to-agora.sh`
+   (idempotent) converts `@replyke/*` and `@sublay/*` imports to `@agora-sdk/*` and upstream's
+   `Sublay*` identifiers back to `Replyke*`. **Don't rename imports or identifiers by hand.**
+3. **Auth-flow behavior** — `SignUpResult`, always-clear-on-sign-out, and the reactive refresh
+   keyed on **401** (not upstream's 403, since Agora returns 401 on token expiry).
+4. **Entity `include` passthrough** in `useEntityData`.
+5. **Feed-ranking algorithms** — the `decay` / `gravity` / `wilson` / `bayesian` sort options.
+6. **`emailRedirectTo`** on the native-auth email requests.
+7. **`Agora*` public-API aliases** — aliases, not renames; internals keep `Replyke*`.
+8. **JWT-required reads** — auth lives in the shared transport, because the Agora server requires
+   a token on every content route. Never "fix" this toward upstream's public reads.
+9. **Upstream bug fixes we carry** — comment threads (`useReplies` and friends), mentions, and
+   the notification list's failed first page.
+   Each is an upstream-PR candidate and dissolves when upstream fixes it.
+10. **External sign-in status** — `externalAuthStatus` / `externalAuthError` on `useAuth()`.
+11. **Default request timeout** — 30 seconds, `setRequestTimeout(ms)` to change it.
+12. **Unread-count badge hook** — `useUnreadAppNotificationsCount()`.
 
-Full detail (with file paths and the merge workflow) lives in [SYNCING.md](SYNCING.md). When in
-doubt, prefer the smallest change that derives from `getApiBaseUrl()` rather than a new fork point.
+Every hand-modified upstream file carries a `Modified from the original @replyke/core source.`
+header (Apache-2.0 §4(b)) — **preserve it**, extend it when you add a modification, and keep edits
+surgical.
+
+**A bug fix in a stock upstream file is a new fork point.** If your change touches a file that has
+no such header yet: add the header, record the file in SYNCING.md (under #9 if it fixes a bug in
+upstream itself, otherwise as a new numbered divergence, and add it to the list in `CLAUDE.md`),
+and tag the CHANGELOG bullet with the divergence number. Where you can, send the fix upstream too.
+
+When in doubt, prefer the smallest change that fits an existing divergence over a new fork point.
 
 ## Development setup
 
@@ -87,7 +106,8 @@ packages/
 1. **Branch off `agora`**: `git checkout -b fix/short-description agora`.
 2. Make your change, keeping it focused and consistent with the surrounding code.
 3. **Update [`CHANGELOG.md`](CHANGELOG.md)** in the same PR — add a bullet under `## [Unreleased]`
-   in the right group (`Added` / `Changed` / `Fixed` / `Removed`). This is required.
+   in the right group (`Added` / `Changed` / `Fixed` / `Removed`), in the **same commit** as the
+   change it describes. This is required.
 4. Make sure it builds: `pnpm run build-all` (CI runs install → build-all → typecheck).
 5. Open a PR **against `agora`** with a clear description of what and why.
 
@@ -104,6 +124,8 @@ the existing history — e.g. `✨ feat(core): …`, `🐛 fix(react-js): …`, 
 - [ ] `CHANGELOG.md` `[Unreleased]` updated
 - [ ] Change is surgical and doesn't widen the divergence from upstream unnecessarily
 - [ ] Any edited fork-modified file keeps its `Modified from original @replyke/core` header
+- [ ] Any newly modified upstream file has the header, a SYNCING.md entry, and a divergence tag on
+      its CHANGELOG bullet
 - [ ] Commit messages follow the convention above
 
 ## Releases

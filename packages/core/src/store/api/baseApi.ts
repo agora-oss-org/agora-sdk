@@ -2,6 +2,7 @@
 // Modifications Copyright 2026 Jenova Marie — resolve the API base URL at request time
 // via a dynamic fetchBaseQuery so the injected baseUrl always wins; divergence #8: park
 // on the auth boot latch and retry once through the shared refresh on 401.
+// Divergence #11: the same default request timeout as the axios clients.
 // Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 import { createApi, fetchBaseQuery } from "@reduxjs/toolkit/query/react";
 import {

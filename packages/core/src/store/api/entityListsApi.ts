@@ -1,6 +1,7 @@
 // Modified from the original @replyke/core source.
 // Modifications Copyright 2026 Jenova Marie — fetchEntities forwards the optional rankParams,
 // rankAnchor, and rerank query params for Agora's configurable feed ranking.
+// Divergence #9: createEntity accepts `mentions`.
 // Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 import { baseApi } from "./baseApi";
 import type { PaginatedResponse } from "../../interfaces/PaginatedResponse";

@@ -1,3 +1,8 @@
+// Modified from the original @replyke/core source.
+// Modifications Copyright 2026 Jenova Marie — detects a mention after any whitespace, replaces the
+// word at the cursor and returns the new cursor position, drops mentions edited out of the
+// content, and skips users with no username (divergence #9).
+// Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 import { useState, useEffect, useCallback, useRef } from "react";
 import { User } from "../../interfaces/models/User";
 import { Mention } from "../../interfaces/models/Mention";

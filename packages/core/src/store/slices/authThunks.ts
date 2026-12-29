@@ -5,6 +5,7 @@
 // sends `emailRedirectTo` so confirmation links return to the originating front-end,
 // and initializeAuthThunk wires the auth transport (divergence #8): it registers the
 // access-token getter + shared refresher and releases the boot latch in `finally`.
+// Divergence #10: verifyExternalUserThunk reports how an external sign-in went.
 // Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 import { createAsyncThunk } from "@reduxjs/toolkit";
 import axios from "../../config/axios";

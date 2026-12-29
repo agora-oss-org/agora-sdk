@@ -1,3 +1,7 @@
+// Modified from the original @replyke/core source.
+// Modifications Copyright 2026 Jenova Marie — tracks how an external (signedToken) sign-in went:
+// externalAuthStatus / externalAuthError (divergence #10).
+// Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 import { createSlice, createAsyncThunk, PayloadAction } from '@reduxjs/toolkit';
 import type { ReplykeState } from '../replykeReducers';
 import type { AuthUser } from '../../interfaces/models/User';

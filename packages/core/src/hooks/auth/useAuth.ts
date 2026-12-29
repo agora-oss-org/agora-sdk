@@ -1,6 +1,7 @@
 // Modified from the original @replyke/core source.
 // Modifications Copyright 2026 Jenova Marie — signUpWithEmailAndPassword resolves to a
 // SignUpResult ({ status: "signed_in" | "confirmation_required" }) instead of void.
+// Divergence #10: also returns externalAuthStatus / externalAuthError.
 // Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 import { useCallback } from 'react';
 import { useReplykeDispatch, useReplykeSelector } from '../../store/hooks';

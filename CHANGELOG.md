@@ -24,15 +24,29 @@ describe how the `@agora-sdk/*` packages diverge from upstream. See
   not tell "refused" from "still checking". The status is `"idle"` (no token), `"verifying"`,
   `"verified"` or `"failed"`; the error carries the message, the HTTP status and the server's
   code (e.g. `auth/external-invalid`). Taking the token away, or signing out, returns it to
-  `"idle"`.
+  `"idle"`. Divergence from upstream — see SYNCING.md #10.
 - **Requests time out after 30 seconds.** The axios clients and the RTK Query base query had
   no timeout, so a server that never answered hung a request for good, boot included. Uploads
   (`FormData` bodies) are exempt, and a request's own `timeout` wins. `setRequestTimeout(ms)`
-  changes it (`0` turns it off); `getRequestTimeout()` reads it.
+  changes it (`0` turns it off); `getRequestTimeout()` reads it. Divergence from upstream —
+  see SYNCING.md #11.
 - **`useReplies` returns `hasMore` and `loadMore()`** (part of the `useReplies` fix below —
   divergence #9). Page 0 still means "nothing fetched", and `loadMore()` is how to start.
 
+### Changed
+- **Divergences #9–#12 are now on the record.** SYNCING.md and CLAUDE.md list twelve divergences
+  (were eight): #9 upstream bug fixes we carry (comment threads, mentions, notifications), #10
+  external sign-in status, #11 the default request timeout, #12 the unread-count badge hook. The
+  thirteen upstream files those changes newly modify carry the
+  `Modified from the original @replyke/core source.` header (Apache-2.0 §4(b)), and the seven
+  already-marked files they touch had theirs extended. CONTRIBUTING.md lists all twelve (it
+  still said three) and spells out what a fix in a stock upstream file owes. No behavior change.
+
 ### Fixed
+
+The comment-thread, mention and notification fixes below are bugs in upstream Replyke itself, fixed here in
+files that were stock upstream until now: together they are **divergence #9** (see SYNCING.md #9),
+and each is an upstream-PR candidate.
 
 - **`useReplies` works.** It never sent the entity's id, so every reply fetch was refused
   with `400 comments/missing-entity-id`; it now reads the id from the comment section. Its
@@ -53,7 +67,7 @@ describe how the `@agora-sdk/*` packages diverge from upstream. See
 - **`createComment` threw on a one-character comment** when no `commentTooShortCallback` was
   given. `removeCommentFromTree` no longer throws for a comment that is not in the tree.
   (Divergence #9.)
-- **`useUserMentions`: four fixes** (found building a React Native composer).
+- **`useUserMentions`: four fixes** (found building a React Native composer; divergence #9).
   - A mention typed at the start of a new line was never detected: the word before the cursor
     ended only at a space, not at any whitespace.
   - `handleMentionClick` replaced the first `@partial` anywhere in the content, so the wrong
@@ -67,7 +81,7 @@ describe how the `@agora-sdk/*` packages diverge from upstream. See
     longer offered.
 - **`useEntityList().createEntity` now takes `mentions`.** The standalone `useCreateEntity`
   already did; the list's version dropped them, so a post created through a list could not
-  notify anyone.
+  notify anyone. (Divergence #9.)
 - **`useAppNotifications`: a failed first page left `loading` true for good** and raised an
   unhandled promise rejection. It now stops loading and sets `loadFailed`. (Divergence #9.)
 - **`@agora-sdk/expo` and `@agora-sdk/react-native`: the root provider now takes `baseUrl`**

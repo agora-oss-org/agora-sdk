@@ -1,3 +1,6 @@
+// Modified from the original @replyke/core source.
+// Modifications Copyright 2026 Jenova Marie — createEntity forwards `mentions` (divergence #9).
+// Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useReplykeDispatch, useReplykeSelector } from "../../store/hooks";
 

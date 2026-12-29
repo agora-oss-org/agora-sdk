@@ -2,6 +2,7 @@
 // Modifications Copyright 2026 Jenova Marie — runtime-injectable API base URL, the
 // email-link redirect origin sent with native-auth email requests, and the auth
 // transport registry (token getter / single-flight refresh / boot latch — divergence #8).
+// Divergence #11: the default request timeout (setRequestTimeout / getRequestTimeout).
 // Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 //
 // Single source of truth for the API base URL, read LAZILY (per request) so the consuming app can

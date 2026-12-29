@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Agora is a fork of [replyke/monorepo](https://github.com/replyke/monorepo), rescoped to
 `@agora-sdk/*` and repointed at an [Agora server](https://github.com/jenova-marie/agora). The
 fork's entire value is that its divergence from upstream is **tiny and documented**, which keeps
-upstream merges cheap. Before editing, understand the branch model and the eight divergences —
+upstream merges cheap. Before editing, understand the branch model and the twelve divergences —
 full detail is in [SYNCING.md](SYNCING.md); contributor-facing rules are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 **Branches:**
@@ -17,7 +17,7 @@ full detail is in [SYNCING.md](SYNCING.md); contributor-facing rules are in [CON
 | `main` | Mirrors `upstream/main` **verbatim** — original `@replyke/*` names, **no edits**. Never commit fork work here. |
 | `agora` | The working branch and repo default. `@agora-sdk/*` scope + the Agora changes. All work and PRs land here. |
 
-**The only things that diverge from upstream — keep edits within these, don't add new fork points (eight total):**
+**The only things that diverge from upstream — keep edits within these, don't add new fork points (twelve total):**
 
 1. **Base-URL repoint** (4 files: `core/src/utils/env.ts`, `core/src/config/axios.ts`,
    `core/src/context/chat-context.tsx`, `core/src/hooks/auth/oauthCore.ts` — the OAuth helper
@@ -77,6 +77,29 @@ full detail is in [SYNCING.md](SYNCING.md); contributor-facing rules are in [CON
    401. `/auth/` URLs are exempt from the latch and the 401-refresh (deadlock + failed-sign-in
    guards) but **still carry the token** — the server puts `requireAuth` on `/auth/change-password`
    and the account-deletion routes. See SYNCING.md #8.
+9. **Upstream bug fixes we carry** (12 upstream files + 1 new, each with the `Modified from the
+   original @replyke/core source.` header): generic upstream bugs, not Agora behavior — every one is
+   an upstream-PR candidate and dissolves when upstream fixes it. Comment threads: `useReplies`
+   sends the entity's id (it never worked without it), keeps a stable hook count, retries a failed
+   page and adds `hasMore`/`loadMore()`; `useEntityComments` sends `include` past page 1;
+   `updateComment` updates the tree and resolves to the comment; deleted replies are blanked in
+   the parent's `replies` too (`helpers/markCommentAsDeletedInTree.ts`,
+   `removeCommentFromTree.ts`, new `updateCommentInTree.ts`). Mentions: four `useUserMentions`
+   fixes, and `useEntityList().createEntity` forwards `mentions`. Notifications: a failed first page
+   stops `loading` and sets `loadFailed` on `useAppNotifications`. See SYNCING.md #9.
+10. **External sign-in status** (3 files — `store/slices/authSlice.ts`, `authThunks.ts`,
+    `hooks/auth/useAuth.ts`): `useAuth()` returns `externalAuthStatus` / `externalAuthError`, so an
+    app can tell a refused `signedToken` from one still being checked. Additive. See SYNCING.md #10.
+11. **Default request timeout** (4 files, all already diverged — `config/runtime.ts`,
+    `config/axios.ts`, `store/api/baseApi.ts`, `core/src/index.ts`): requests time out after 30
+    seconds (`setRequestTimeout(ms)` / `getRequestTimeout()`; uploads exempt; a request's own
+    `timeout` wins). See SYNCING.md #11.
+12. **Unread-count badge hook** (new `hooks/app-notifications/useUnreadAppNotificationsCount.ts` +
+    export lines in `hooks/app-notifications/index.ts` and `core/src/index.ts`): `{ unreadCount,
+    refresh }` for a badge, without loading the notification list. Additive. See SYNCING.md #12.
+
+A bug fix in a stock upstream file **is** a new fork point: give the file the header, record it under
+SYNCING.md #9 (or a new number if it is not an upstream bug), and tag its CHANGELOG bullet.
 
 The auth files (#3) are the likely merge-conflict spots if upstream refactors auth — re-apply by
 hand, preserve upstream's surrounding logic, and keep the headers.

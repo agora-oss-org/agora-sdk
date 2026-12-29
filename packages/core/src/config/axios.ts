@@ -3,6 +3,7 @@
 // and module-level auth transport (divergence #8): the Agora server requires a JWT on all content
 // routes, so both instances attach the current access token, park boot-time requests on the auth
 // latch, and retry once through the shared single-flight refresh on 401.
+// Divergence #11: a default request timeout (uploads exempt; a request's own timeout wins).
 // Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 
 import axios from "axios";

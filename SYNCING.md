@@ -14,7 +14,7 @@ upstream's improvements painless.
 | **`main`** | mirrors `upstream/main` verbatim — **keep upstream's names (now `@sublay/*`, formerly `@replyke/*`), no edits** |
 | **`agora`** | our working branch — `@agora-sdk/*` scope + the base-URL repoint. Pushed to `origin` + `github`. |
 
-## What diverges from upstream (eight things)
+## What diverges from upstream (twelve things)
 
 1. **Base-URL repoint** — committed code on `agora`, 4 files:
    `core/src/utils/env.ts` (`getApiBaseUrl()` default), `core/src/config/axios.ts`
@@ -191,6 +191,86 @@ upstream's improvements painless.
    **Don't drop the interceptors when merging upstream** — upstream will keep assuming public reads,
    and nothing in their code will look wrong. The failure mode is silent: reads simply 401.
 
+9. **Upstream bug fixes we carry** — hand edits in 12 upstream files plus 1 new file, each marked
+   with a `Modified from the original @replyke/core source.` header (`entityListsApi.ts` already
+   had one, extended; the new file carries a "New in the Agora fork" note). These are generic bugs
+   in upstream itself, not Agora behavior: every one is an **upstream-PR candidate**, and each
+   dissolves on the sync after upstream fixes it — take upstream's version then, as with the
+   entries under "Previously diverged" below.
+   - **Comment threads** (6 files):
+     - `core/src/hooks/comments/useReplies.tsx`: sends the entity's id with every reply fetch
+       (the server refuses `parentId` alone with `400 comments/missing-entity-id`, so the hook
+       never worked); all hooks run before the "comment not in the tree" return (the effect used
+       to sit after it, so the hook count changed between renders); `entityCommentsTree` is read
+       with `?.` so the hook survives outside a `CommentSectionProvider`; a failed page is asked
+       for again; adds `hasMore` and `loadMore()`. This file is restructured, not patched — the
+       **likeliest conflict in this group** if upstream touches it. Original report:
+       `docs/BUG_REPORT.md`.
+     - `core/src/hooks/comments/useEntityComments.tsx`: `loadMore` sends `include` like page 1
+       does (comments past the first page had no author); exposes `updateCommentInTree`.
+     - `core/src/hooks/comments/useCommentSectionData.tsx`: `updateComment` puts the server's
+       answer into the tree (upstream only logs "Implement!") and resolves to
+       `Comment | undefined` instead of `void`; `commentTooShortCallback` is called with `?.()`.
+     - `core/src/helpers/markCommentAsDeletedInTree.ts`: also blanks the copy of a reply held in
+       its parent's `replies`, which is what `useReplies` returns.
+     - `core/src/helpers/removeCommentFromTree.ts`: returns the tree unchanged for a comment that
+       is not in it, and tolerates a parent that is already gone.
+     - `core/src/helpers/updateCommentInTree.ts` (**new file**, no upstream counterpart): merges
+       an edited comment into both places the tree holds it, keeping `user` and `userReaction`,
+       which the server's update answer omits.
+   - **Mentions** (4 files):
+     - `core/src/hooks/users/useUserMentions.tsx`: a mention is detected after any whitespace,
+       not only a space; `handleMentionClick` replaces the word at the cursor and returns the new
+       cursor position (was `void`); a mention edited out of the content is dropped; users with
+       no username are not suggested.
+     - `core/src/hooks/entity-lists/useEntityList.ts`, `useEntityListActions.ts` and
+       `core/src/store/api/entityListsApi.ts`: the list's `createEntity` forwards `mentions`, as
+       the standalone `useCreateEntity` already does.
+   - **Notifications** (3 files):
+     - `core/src/hooks/app-notifications/useAppNotificationsActions.ts`,
+       `core/src/store/slices/appNotificationsSlice.ts` and
+       `core/src/hooks/app-notifications/useAppNotifications.ts`: a failed first page used to
+       leave `loading` true for good and raise an unhandled promise rejection. The slice gains
+       `loadFailed` state, a `firstPageFailed` action and a selector; the actions hook dispatches
+       it on failure; `useAppNotifications` returns `loadFailed` and catches the rejection in its
+       initial-load effect.
+10. **External sign-in status** — hand edits in 3 files (`authThunks.ts` and `useAuth.ts` already
+    carried headers from #3, extended; `authSlice.ts` newly marked):
+    - `core/src/store/slices/authSlice.ts`: new `externalAuthStatus`
+      (`"idle" | "verifying" | "verified" | "failed"`) and `externalAuthError` (message, HTTP
+      status, server code) state with their selectors.
+    - `core/src/store/slices/authThunks.ts`: the external-user verify path records that status.
+    - `core/src/hooks/auth/useAuth.ts`: returns both from `useAuth()`.
+
+    Upstream leaves no trace when the server refuses a `signedToken` (`initialized` is true and
+    there is no user), so an app cannot tell "refused" from "still checking". Additive and
+    backward-compatible; also an upstream-PR candidate. The two #3 auth files are already the
+    likely conflict spots, and this adds to them — re-apply by hand with the rest of #3.
+11. **Default request timeout** — hand edits in 4 files, all already diverged and headed (#1, #7,
+    #8; headers extended), so this adds **no new file** to the sync surface:
+    - `core/src/config/runtime.ts`: `setRequestTimeout(ms)` / `getRequestTimeout()`, default
+      30 seconds, `0` turns it off.
+    - `core/src/config/axios.ts`: the request interceptor applies it on both instances unless the
+      request set its own `timeout` or carries a `FormData` body (uploads are exempt).
+    - `core/src/store/api/baseApi.ts`: `dynamicBaseQuery` passes the same value to
+      `fetchBaseQuery`.
+    - `core/src/index.ts`: exports the two functions.
+
+    Upstream sets no timeout anywhere, so a server that never answers hangs a request for good,
+    boot included.
+12. **Unread-count badge hook** — 1 new file plus export lines in 2 files
+    (`hooks/app-notifications/index.ts` newly headed; `core/src/index.ts` header extended):
+    - `core/src/hooks/app-notifications/useUnreadAppNotificationsCount.ts` (**new file**, no
+      upstream counterpart): returns `{ unreadCount, refresh }` — the unread notification count
+      alone, for a badge that should not load the whole list as `useAppNotifications` does. It
+      reads the same store, so it stays in step with `useAppNotifications`; it fetches once when a
+      user is present and on `refresh`, with no timer.
+    - `core/src/hooks/app-notifications/index.ts` and `core/src/index.ts`: export it and its
+      `UseUnreadAppNotificationsCountValues` type.
+
+    Additive: a new file cannot conflict, and the export lines only do if upstream edits the same
+    export block. Upstream-PR candidate.
+
 ### Previously diverged, now dissolved into upstream
 
 These were tracked divergences that upstream later implemented independently; on the sync that
@@ -249,7 +329,10 @@ base-URL files plus the 2 auth-flow files (divergence #3), `EntityListSortByOpti
 (divergence #5), and the transport files (divergence #8: `runtime.ts`, `axios.ts`,
 `useAxiosPrivate.ts`, `baseApi.ts`) — keep those edits surgical and syncing remains a few minutes
 of work. Of the #8 files only `useAxiosPrivate.ts` holds much upstream code; `axios.ts` is 9 lines
-upstream and effectively all ours, so upstream can rarely conflict with its internals.
+upstream and effectively all ours, so upstream can rarely conflict with its internals. Divergence #9 adds the comment-thread and
+mention files to that surface (`useReplies.tsx` most of all) until upstream fixes the same bugs;
+#10 and #11 sit in files that were already on it, plus `authSlice.ts`; #9's notification fix adds
+the three app-notification files, and #12 is a new file plus export lines.
 
 Each sync may also require adapting a handful of merged-in upstream **test fixtures** — because
 agora runs `tsc` over tests (upstream uses vitest/esbuild, which skips typechecking) and because
