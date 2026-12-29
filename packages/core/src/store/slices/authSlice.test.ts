@@ -26,6 +26,8 @@ const initial: AuthState = {
   isAuthenticating: false,
   initialized: false,
   signedToken: null,
+  externalAuthStatus: "idle",
+  externalAuthError: null,
 };
 
 const user = { id: "user-1" } as AuthUser;
@@ -91,6 +93,8 @@ describe("authSlice", () => {
       isAuthenticating: true,
       initialized: true,
       signedToken: "jwt",
+      externalAuthStatus: "idle",
+      externalAuthError: null,
     };
     const state = { replyke: { auth: s } } as never;
 

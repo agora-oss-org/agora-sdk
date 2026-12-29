@@ -309,6 +309,56 @@ describe("initializeAuthThunk", () => {
   });
 });
 
+describe("initializeAuthThunk — external sign-in outcome", () => {
+  it("reports a verified token", async () => {
+    const store = makeReplykeStore();
+    const axios = mockAxiosPublic();
+    const user = { id: "user-1" } as AuthUser;
+    axios.mockResponse("post", { accessToken: "a", refreshToken: "r", user });
+    axios.mockResponse("post", { accessToken: "a2", refreshToken: "r2", user });
+
+    await store.dispatch(initializeAuthThunk({ projectId: "project-1", signedToken: "jwt" }));
+
+    const auth = store.getState().replyke.auth;
+    expect(auth.externalAuthStatus).toBe("verified");
+    expect(auth.externalAuthError).toBeNull();
+  });
+
+  it("reports a refused token with the server's status and code, and still initializes", async () => {
+    const store = makeReplykeStore();
+    const axios = mockAxiosPublic();
+    axios.mockError("post", 401, { code: "auth/external-invalid", error: "Invalid token" });
+    axios.mockError("post", 401, {});
+
+    await store.dispatch(initializeAuthThunk({ projectId: "project-1", signedToken: "jwt" }));
+
+    const auth = store.getState().replyke.auth;
+    expect(auth.initialized).toBe(true);
+    expect(auth.externalAuthStatus).toBe("failed");
+    expect(auth.externalAuthError).toMatchObject({
+      status: 401,
+      code: "auth/external-invalid",
+      message: "Invalid token",
+    });
+  });
+
+  it("goes back to idle when the token is taken away", async () => {
+    const store = makeReplykeStore();
+    const axios = mockAxiosPublic();
+    axios.mockError("post", 401, { code: "auth/external-invalid" });
+    axios.mockError("post", 401, {});
+    await store.dispatch(initializeAuthThunk({ projectId: "project-1", signedToken: "jwt" }));
+    expect(store.getState().replyke.auth.externalAuthStatus).toBe("failed");
+
+    axios.mockError("post", 401, {});
+    await store.dispatch(initializeAuthThunk({ projectId: "project-1", signedToken: null }));
+
+    const auth = store.getState().replyke.auth;
+    expect(auth.externalAuthStatus).toBe("idle");
+    expect(auth.externalAuthError).toBeNull();
+  });
+});
+
 describe("initializeAuthThunk — transport wiring (divergence #8)", () => {
   it("registers the access-token getter against the live store", async () => {
     const store = makeReplykeStore();

@@ -2,6 +2,25 @@ import { createSlice, createAsyncThunk, PayloadAction } from '@reduxjs/toolkit';
 import type { ReplykeState } from '../replykeReducers';
 import type { AuthUser } from '../../interfaces/models/User';
 
+/**
+ * Where an external sign-in (the provider's `signedToken`) stands. Agora addition: the
+ * verify request used to fail silently, with `initialized` staying true and no user, so an
+ * app could not tell "refused" from "still checking".
+ * - "idle": no signed token was given.
+ * - "verifying": the token is being checked.
+ * - "verified": the server accepted it and the user is signed in.
+ * - "failed": it was refused or the request failed; see `externalAuthError`.
+ */
+export type ExternalAuthStatus = "idle" | "verifying" | "verified" | "failed";
+
+export interface ExternalAuthError {
+  message: string;
+  /** HTTP status, when the server answered. Absent for a network failure or a timeout. */
+  status?: number;
+  /** The server's error code (e.g. "auth/external-invalid"), or the transport's (e.g. "ECONNABORTED"). */
+  code?: string;
+}
+
 export interface AuthState {
   // Token management
   accessToken: string | null;
@@ -16,6 +35,10 @@ export interface AuthState {
   // Initialization
   initialized: boolean;
   signedToken: string | null;
+
+  // External sign-in (signedToken) outcome
+  externalAuthStatus: ExternalAuthStatus;
+  externalAuthError: ExternalAuthError | null;
 }
 
 const initialState: AuthState = {
@@ -25,6 +48,8 @@ const initialState: AuthState = {
   isAuthenticating: false,
   initialized: false,
   signedToken: null,
+  externalAuthStatus: "idle",
+  externalAuthError: null,
 };
 
 const authSlice = createSlice({
@@ -60,6 +85,13 @@ const authSlice = createSlice({
     setSignedToken: (state, action: PayloadAction<string | null>) => {
       state.signedToken = action.payload;
     },
+    setExternalAuth: (
+      state,
+      action: PayloadAction<{ status: ExternalAuthStatus; error?: ExternalAuthError | null }>
+    ) => {
+      state.externalAuthStatus = action.payload.status;
+      state.externalAuthError = action.payload.error ?? null;
+    },
     
     // Complete auth reset (for signout)
     resetAuth: (state) => {
@@ -67,6 +99,9 @@ const authSlice = createSlice({
       state.refreshToken = null;
       state.user = null;
       state.isAuthenticating = false;
+      // A signed-out session is no longer "verified"; a new token starts a new check.
+      state.externalAuthStatus = "idle";
+      state.externalAuthError = null;
       // Keep initialized as it is
     },
 
@@ -84,6 +119,7 @@ export const {
   setAuthenticating,
   setInitialized,
   setSignedToken,
+  setExternalAuth,
   resetAuth,
   setRefreshToken
 } = authSlice.actions;
@@ -99,6 +135,10 @@ export const selectIsAuthenticating = (state: { replyke: ReplykeState }) =>
   state.replyke.auth.isAuthenticating;
 export const selectInitialized = (state: { replyke: ReplykeState }) =>
   state.replyke.auth.initialized;
+export const selectExternalAuthStatus = (state: { replyke: ReplykeState }) =>
+  state.replyke.auth.externalAuthStatus;
+export const selectExternalAuthError = (state: { replyke: ReplykeState }) =>
+  state.replyke.auth.externalAuthError;
 export const selectSignedToken = (state: { replyke: ReplykeState }) =>
   state.replyke.auth.signedToken;
 

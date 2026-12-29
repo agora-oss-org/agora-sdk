@@ -8,6 +8,10 @@ import {
   selectAccessToken,
   selectRefreshToken,
   selectInitialized,
+  selectExternalAuthStatus,
+  selectExternalAuthError,
+  type ExternalAuthStatus,
+  type ExternalAuthError,
   setRefreshToken
 } from '../../store/slices/authSlice';
 import { 
@@ -61,6 +65,14 @@ export type SignUpResult =
 // Define the interface to match the original useAuth hook
 export interface UseAuthValues {
   initialized: boolean;
+  /**
+   * Where the provider's `signedToken` sign-in stands: "idle" (no token), "verifying",
+   * "verified" or "failed". `initialized` alone cannot tell a refused token from a check
+   * still under way.
+   */
+  externalAuthStatus: ExternalAuthStatus;
+  /** Why the external sign-in failed; null unless `externalAuthStatus` is "failed". */
+  externalAuthError: ExternalAuthError | null;
   accessToken: string | null;
   refreshToken: string | null;
   setRefreshToken: React.Dispatch<React.SetStateAction<string | null>>;
@@ -77,6 +89,8 @@ export default function useAuth(): UseAuthValues {
 
   // Selectors
   const initialized = useReplykeSelector(selectInitialized);
+  const externalAuthStatus = useReplykeSelector(selectExternalAuthStatus);
+  const externalAuthError = useReplykeSelector(selectExternalAuthError);
   const accessToken = useReplykeSelector(selectAccessToken);
   const refreshToken = useReplykeSelector(selectRefreshToken);
 
@@ -172,6 +186,8 @@ export default function useAuth(): UseAuthValues {
 
   return {
     initialized,
+    externalAuthStatus,
+    externalAuthError,
     accessToken,
     refreshToken,
     setRefreshToken: handleSetRefreshToken,

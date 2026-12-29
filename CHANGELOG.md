@@ -11,6 +11,15 @@ describe how the `@agora-sdk/*` packages diverge from upstream. See
 
 ## [Unreleased]
 
+### Added
+- **`useAuth()` reports how an external sign-in went: `externalAuthStatus` and
+  `externalAuthError`.** A `signedToken` the server refused used to leave no trace: the verify
+  request failed silently, `initialized` stayed true and there was no user, so an app could
+  not tell "refused" from "still checking". The status is `"idle"` (no token), `"verifying"`,
+  `"verified"` or `"failed"`; the error carries the message, the HTTP status and the server's
+  code (e.g. `auth/external-invalid`). Taking the token away, or signing out, returns it to
+  `"idle"`.
+
 ### Fixed
 - **`useUserMentions`: four fixes** (found building a React Native composer).
   - A mention typed at the start of a new line was never detected: the word before the cursor

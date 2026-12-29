@@ -18,6 +18,7 @@ import {
 import { handleError } from "../../utils/handleError";
 import type { RootState } from "../index";
 import {
+  setExternalAuth,
   setTokens,
   setUser,
   setAuthenticating,
@@ -448,6 +449,7 @@ export const verifyExternalUserThunk = createAsyncThunk(
     data: { projectId: string; userJwt: string },
     { dispatch, rejectWithValue }
   ) => {
+    dispatch(setExternalAuth({ status: "verifying" }));
     try {
       const result = await authService.verifyExternalUser(
         data.projectId,
@@ -463,9 +465,28 @@ export const verifyExternalUserThunk = createAsyncThunk(
       );
       dispatch(setUser(result.user));
       dispatch(setUserInUserSlice(result.user)); // Sync user to user slice
+      dispatch(setExternalAuth({ status: "verified" }));
 
       return result;
     } catch (error) {
+      // Report the outcome: this used to end with no trace in state, `initialized` true and
+      // no user, which an app could not tell apart from a check still under way.
+      const failure = error as {
+        message?: string;
+        code?: string;
+        response?: { status?: number; data?: { code?: string; error?: string } };
+      };
+      dispatch(
+        setExternalAuth({
+          status: "failed",
+          error: {
+            message:
+              failure?.response?.data?.error || failure?.message || "Unknown error",
+            status: failure?.response?.status,
+            code: failure?.response?.data?.code || failure?.code,
+          },
+        })
+      );
       handleError(error, "Verify external user error:");
       return rejectWithValue(
         error instanceof Error ? error.message : "Unknown error"
@@ -569,6 +590,11 @@ export const initializeAuthThunk = createAsyncThunk(
 
     try {
       // Step 1: If we have a signed token, verify external user
+      if (!data.signedToken) {
+        // No token (or it was taken away): no external sign-in is under way, and an
+        // earlier attempt's failure no longer describes anything.
+        dispatch(setExternalAuth({ status: "idle" }));
+      }
       if (data.signedToken) {
         await dispatch(
           verifyExternalUserThunk({
