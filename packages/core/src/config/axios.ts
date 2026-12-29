@@ -8,6 +8,7 @@
 import axios from "axios";
 import {
   getApiBaseUrl,
+  getRequestTimeout,
   getAccessToken,
   whenAuthSettled,
   hasTokenRefresher,
@@ -19,6 +20,10 @@ import {
 const withRuntimeBaseUrl = (instance: ReturnType<typeof axios.create>) => {
   instance.interceptors.request.use((config) => {
     config.baseURL = getApiBaseUrl();
+    // Default timeout (see config/runtime.ts). A caller's own `timeout` wins; axios's
+    // default is 0, so 0 means "not set". Uploads are exempt.
+    const isUpload = typeof FormData !== "undefined" && config.data instanceof FormData;
+    if (!config.timeout && !isUpload) config.timeout = getRequestTimeout();
     return config;
   });
   return instance;

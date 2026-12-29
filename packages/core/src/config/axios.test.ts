@@ -4,7 +4,7 @@ import type { InternalAxiosRequestConfig } from "axios";
 
 import axiosPublic, { axiosPrivate, withAuthTransport } from "./axios";
 import {
-  getApiBaseUrl,
+  getApiBaseUrl, getRequestTimeout,
   registerAccessTokenGetter,
   registerTokenRefresher,
   armAuthLatch,
@@ -32,6 +32,23 @@ describe("config/axios", () => {
     ).handlers[0].fulfilled;
     const cfg = handler({ headers: {} });
     expect(cfg.baseURL).toBe(getApiBaseUrl());
+  });
+
+  it("gives each request the default timeout, keeps a caller's own, and exempts uploads", () => {
+    const handler = (
+      axiosPrivate.interceptors.request as unknown as {
+        handlers: {
+          fulfilled: (c: { headers: Record<string, unknown>; timeout?: number; data?: unknown }) => {
+            timeout?: number;
+          };
+        }[];
+      }
+    ).handlers[0].fulfilled;
+
+    expect(handler({ headers: {}, timeout: 0 }).timeout).toBe(getRequestTimeout());
+    expect(getRequestTimeout()).toBeGreaterThan(0);
+    expect(handler({ headers: {}, timeout: 5_000 }).timeout).toBe(5_000);
+    expect(handler({ headers: {}, timeout: 0, data: new FormData() }).timeout).toBe(0);
   });
 
   it("configures axiosPrivate with a JSON content type", () => {

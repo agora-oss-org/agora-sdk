@@ -19,6 +19,10 @@ describe how the `@agora-sdk/*` packages diverge from upstream. See
   `"verified"` or `"failed"`; the error carries the message, the HTTP status and the server's
   code (e.g. `auth/external-invalid`). Taking the token away, or signing out, returns it to
   `"idle"`.
+- **Requests time out after 30 seconds.** The axios clients and the RTK Query base query had
+  no timeout, so a server that never answered hung a request for good, boot included. Uploads
+  (`FormData` bodies) are exempt, and a request's own `timeout` wins. `setRequestTimeout(ms)`
+  changes it (`0` turns it off); `getRequestTimeout()` reads it.
 
 ### Fixed
 - **`useUserMentions`: four fixes** (found building a React Native composer).

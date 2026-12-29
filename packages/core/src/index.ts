@@ -18,7 +18,13 @@ export {
 // getEmailRedirectTo is public so cross-package consumers (e.g. @agora-sdk/auth-react-js) can reuse
 // the same resolution chain sign-up/reset-request/verification-email use internally, instead of
 // each caller re-deriving the origin its own way.
-export { getApiBaseUrl, getSocketUrl, getEmailRedirectTo } from "./config/runtime";
+export {
+  getApiBaseUrl,
+  getSocketUrl,
+  getEmailRedirectTo,
+  setRequestTimeout,
+  getRequestTimeout,
+} from "./config/runtime";
 export {
   buildSpaceReputationParams,
   type BuildSpaceReputationParamsInput,

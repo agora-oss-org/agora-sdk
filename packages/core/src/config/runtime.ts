@@ -24,6 +24,25 @@ export function getApiBaseUrl(): string {
   return apiBaseUrl;
 }
 
+// ── Request timeout (Agora addition) ─────────────────────────────────────────
+// The SDK's HTTP clients had no timeout, so a request to a server that never answered hung
+// for good: boot sat on the auth latch and an external sign-in never ended. Every request
+// now gives up after this long. Uploads (FormData bodies) are exempt, since a large file on
+// a slow connection legitimately takes longer.
+const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+
+let requestTimeoutMs = DEFAULT_REQUEST_TIMEOUT_MS;
+
+/** Set how long a request may take, in ms. `0` turns the timeout off. Ignores invalid values. */
+export function setRequestTimeout(ms: number): void {
+  if (Number.isFinite(ms) && ms >= 0) requestTimeoutMs = ms;
+}
+
+/** Current request timeout in ms (`0` = none). */
+export function getRequestTimeout(): number {
+  return requestTimeoutMs;
+}
+
 /** socket.io origin derived from the base URL (strips the /v7 path). */
 export function getSocketUrl(): string {
   try {

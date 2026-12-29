@@ -6,6 +6,7 @@
 import { createApi, fetchBaseQuery } from "@reduxjs/toolkit/query/react";
 import {
   getApiBaseUrl,
+  getRequestTimeout,
   whenAuthSettled,
   hasTokenRefresher,
   refreshAccessToken,
@@ -42,7 +43,12 @@ export const dynamicBaseQuery: ReturnType<typeof fetchBaseQuery> = async (
 ) => {
   await whenAuthSettled();
   const run = () =>
-    fetchBaseQuery({ baseUrl: getApiBaseUrl(), prepareHeaders })(args, api, extraOptions);
+    fetchBaseQuery({
+      baseUrl: getApiBaseUrl(),
+      prepareHeaders,
+      // Same default as the axios clients (config/runtime.ts); 0 means no timeout.
+      timeout: getRequestTimeout() || undefined,
+    })(args, api, extraOptions);
 
   let result = await run();
   if (result.error?.status === 401 && hasTokenRefresher()) {
