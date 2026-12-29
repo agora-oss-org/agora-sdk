@@ -11,6 +11,47 @@ describe how the `@agora-sdk/*` packages diverge from upstream. See
 
 ## [Unreleased]
 
+### Upstream sync — v7.13.5
+
+Merged upstream `main` at v7.13.5 (was v7.8.2; 765 commits). See SYNCING.md.
+
+- **Breaking, from upstream:** `useRemoveMember` is now **`useBanMember`**; `useReportMessage`,
+  `useFetchDigestConfig` and `useUpdateDigestConfig` are removed; `useSendVerificationEmail()`
+  now requires `{ mode: "link" | "code", … }` and goes out authenticated. React 19 is the
+  development baseline (the peer range still allows 18).
+- **New from upstream:** workspaces (`useCreateWorkspace`, invites, members, ownership transfer…),
+  user blocking (`useBlockUser`, `useBlockManager`…), reputation grants, `useTableRow`,
+  `useSetSpaceEntityNsfw`, `useHandleSpaceChatReport`, per-account push toggles
+  (`useAccountPushToggle`), `setPassword`, an account cap, `SuspendedError` and
+  `AccountTransitionError`, and an integration-mode provider override in each platform package
+  that persists accounts.
+- **Upstream's auth gate replaces ours (divergence #8 shrinks from 7 files to 4).** Requests now
+  wait for the auth bootstrap at upstream's `config/authGate.ts`, which also rotates a token that
+  is about to expire *before* the request leaves, and refreshes are coalesced by upstream's
+  `config/refreshAccessToken.ts`. Removed from `config/runtime.ts`: `armAuthLatch`,
+  `markAuthSettled`, `whenAuthSettled` and its `refreshAccessToken` (none were exported from the
+  package). Still ours: the token on the public axios instance and in RTK Query, the 401 retry on
+  both, and the `/auth/` exemptions.
+- **Token refresh still fires on any 401 and never on a 403 (divergence #3, now also in
+  `useAskContent`).** Upstream refreshes only on a 401/403 with no error `code`; every Agora error
+  has one, so upstream's rule would have turned refresh off.
+- **The transport never retries a request that brought its own `Authorization` header.**
+  Upstream's push reconciliation sends another account's token over the public client; our 401
+  retry would have re-sent it as the active account.
+- **Dissolved into upstream:** sign-out clearing local state when the server call fails (upstream
+  now does this, except when the server reports a failed push unbind); `include` past page 1 of
+  comments; the `useReplies` hook-order fix. `useReplies` also gains upstream's two new behaviors:
+  no fetch while its comment is not in the tree, and a refetch when the comment is re-added.
+- **Platform packages:** the new `ReplykeIntegrationProvider` override forwards `baseUrl`
+  (divergence #1), and `AgoraIntegrationProvider` aliases it (divergence #7).
+- **Repo:** upstream is now one large monorepo. Its other packages (`cli`, `js`, `node`,
+  `ui-core-*`), `docs/`, `registry/` and `playground/` are kept in the tree unmodified but are not
+  workspace members, and are not built, renamed or published. Upstream's GitHub workflows are
+  removed on `agora`; `ci.yml` now also runs the tests. pnpm 11 is required (`packageManager`),
+  and the lockfile follows upstream's resolutions for our four packages.
+  `rename-to-agora.sh` renames only the four published packages. The four `package.json` files
+  point `repository` at this repo and do not carry upstream's `prepublishOnly` publish gate.
+
 ### Added
 
 - **`useUnreadAppNotificationsCount()`** returns the unread notification count alone

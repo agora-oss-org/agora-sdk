@@ -12,8 +12,6 @@ export const PUSH_EVENT_TYPES = [
   "comment-reply",
   "entity-mention",
   "comment-mention",
-  "entity-upvote",
-  "comment-upvote",
   "entity-reaction",
   "comment-reaction",
   "entity-reaction-milestone-specific",
@@ -27,6 +25,7 @@ export const PUSH_EVENT_TYPES = [
   "event-invite",
   "event-updated",
   "event-cancelled",
+  "reputation-grant",
   "message",
 ] as const;
 

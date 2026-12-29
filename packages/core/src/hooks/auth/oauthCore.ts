@@ -7,7 +7,8 @@
 // Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 import type { AppDispatch } from "../../store/types";
 import { setTokens, setInitialized } from "../../store/slices/authSlice";
-import { requestNewAccessTokenThunk } from "../../store/slices/authThunks";
+import { completeOAuthSignInThunk } from "../../store/slices/authThunks";
+import { getAuthorizedTokenForAccount } from "../../config/authGate";
 import { getApiBaseUrl } from "../../config/runtime";
 
 /**
@@ -28,6 +29,20 @@ import { getApiBaseUrl } from "../../config/runtime";
  * - `authorize` is unauthenticated; `link` requires the caller's access token,
  *   passed via `accessToken` (sent as a Bearer header only when present).
  * - Throws an `Error` carrying the server's `error` body on a non-ok response.
+ *
+ * `link` resolves its token through the auth gate rather than trusting the
+ * value the caller read, which is what makes it survive a cold start (the
+ * caller's `accessToken` is still null while the bootstrap is in flight) and an
+ * idle stretch (a token at or past `exp` is rotated before it goes out). It
+ * throws if the active account changed while it waited, so the provider cannot
+ * be linked to an account the caller never chose. This is a raw `fetch`, so
+ * there is no interceptor to recover if the token is rejected anyway — same
+ * limitation as the account-management thunks.
+ *
+ * `authorize` deliberately does NOT consult the gate: it is the sign-IN call,
+ * and an armed gate returns whatever token is current rather than the null the
+ * caller passed — which would attach the already-signed-in user's bearer to a
+ * request that must go out unauthenticated.
  */
 export async function requestOAuthAuthorizationUrl({
   projectId,
@@ -48,8 +63,20 @@ export async function requestOAuthAuthorizationUrl({
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
   };
-  if (accessToken) {
-    headers["Authorization"] = `Bearer ${accessToken}`;
+
+  if (endpoint === "link") {
+    // `ForAccount` because linking is a WRITE, and a permanent one: a request
+    // parked at the gate across an account switch would otherwise resume and
+    // attach the provider to whichever account is active when it reopens.
+    //
+    // The signed-in check is owned here rather than in the platform hooks:
+    // they read `accessToken` from Redux and would reject a cold start before
+    // anything could wait.
+    const token = await getAuthorizedTokenForAccount(accessToken ?? null);
+    if (!token) {
+      throw new Error("Must be authenticated to link an OAuth provider.");
+    }
+    headers["Authorization"] = `Bearer ${token}`;
   }
 
   const response = await fetch(`${baseUrl}/${projectId}/oauth/${endpoint}`, {
@@ -112,7 +139,21 @@ export interface HandleOAuthRedirectResult {
 /**
  * Token-handling tail: given a redirect URL **string**, extract the tokens /
  * error and, on success, perform the same Redux dispatches the web hook has
- * always done (`setTokens` → `setInitialized` → `requestNewAccessTokenThunk`).
+ * always done (`setTokens` → `setInitialized` → the profile refresh, now via
+ * `completeOAuthSignInThunk`, which wraps that refresh with the account-cap
+ * gate).
+ *
+ * **The cap cannot surface as a rejection here.** This function is synchronous
+ * and shared by both platform hooks, so an over-limit OAuth sign-in is caught
+ * after the fact: the session it created is signed out server-side, the local
+ * session state this function wrote is unwound, and `accountLimitReached` is
+ * raised for the UI to read. The unwind deliberately does NOT write
+ * `activeAccountId` — the refused account was never activated, so whichever
+ * account the map already selects stays selected. (It used to claim it
+ * "restored the previous selection"; on web, where the redirect is a full page
+ * reload, the value it restored was a pre-hydration `null` that clobbered the
+ * correct one.) Sign-up, email sign-in and external verification reject their
+ * callers instead — a deliberate asymmetry, documented on the OAuth pages.
  *
  * Pure of any I/O beyond dispatching: it does not read globals, navigate, or
  * clean the URL — the caller owns that. Accepts a URL string (or pre-parsed
@@ -154,11 +195,21 @@ export function handleOAuthRedirect({
     );
     dispatch(setInitialized(true));
 
-    // Fetch the user profile so `useAccountSync` can persist the account. The
-    // thunk reads the just-set refresh token from Redux, calls the server, and
-    // dispatches setUser + setUserInUserSlice on success.
+    // Fetch the user profile so `useAccountSync` can persist the account, and
+    // apply the account cap to the identity that comes back. The thunk reads
+    // the just-set refresh token from Redux, calls the server, dispatches
+    // setUser + setUserInUserSlice on success, and — if the map is already full
+    // and this is a NEW account — signs that just-minted session back out,
+    // unwinds the local session state written above (leaving `activeAccountId`
+    // exactly as the map has it) and raises `accountLimitReached`.
+    //
+    // Dispatched unawaited, as before: this function is synchronous and shared
+    // by both platform hooks, so the cap CANNOT surface as a rejected call on
+    // either. It surfaces through the flag (`useAccounts().accountLimitReached`
+    // / `useAddAccount().accountLimitReached`) — the documented asymmetry with
+    // sign-up, sign-in and external verification, which do reject.
     if (projectId) {
-      dispatch(requestNewAccessTokenThunk({ projectId }));
+      dispatch(completeOAuthSignInThunk({ projectId }));
     }
 
     return { success: true, error: null };

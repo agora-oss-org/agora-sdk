@@ -20,6 +20,7 @@ import {
   signInWithEmailAndPasswordThunk,
   signOutThunk,
   changePasswordThunk,
+  setPasswordThunk,
   requestNewAccessTokenThunk
 } from '../../store/slices/authThunks';
 import useProject from '../projects/useProject';
@@ -62,6 +63,9 @@ export interface ChangePasswordProps {
 export type SignUpResult =
   | { status: "signed_in"; user: any }
   | { status: "confirmation_required"; email: string };
+export interface SetPasswordProps {
+  newPassword: string;
+}
 
 // Define the interface to match the original useAuth hook
 export interface UseAuthValues {
@@ -81,7 +85,17 @@ export interface UseAuthValues {
   signInWithEmailAndPassword: (props: SignInWithEmailAndPasswordProps) => Promise<void>;
   signOut: () => Promise<void>;
   changePassword: (props: ChangePasswordProps) => Promise<void>;
-  requestNewAccessToken: () => Promise<string | undefined>;
+  setPassword: (props: SetPasswordProps) => Promise<void>;
+  /**
+   * Rotates the stored refresh token and resolves with the new access token.
+   *
+   * Always resolves a token or THROWS — including when no project is
+   * configured, which every other action on this hook already treats as a
+   * thrown error. It used to resolve `undefined` there while every genuine
+   * failure threw, so the one value the type still advertised was
+   * indistinguishable from a call that simply had nothing to do.
+   */
+  requestNewAccessToken: () => Promise<string>;
 }
 
 export default function useAuth(): UseAuthValues {
@@ -164,14 +178,54 @@ export default function useAuth(): UseAuthValues {
     [dispatch, projectId]
   );
 
+  const handleSetPassword = useCallback(
+    async (props: SetPasswordProps) => {
+      if (!projectId) {
+        throw new Error("No projectId available.");
+      }
+
+      const result = await dispatch(setPasswordThunk({
+        projectId,
+        ...props,
+      }));
+
+      if (setPasswordThunk.rejected.match(result)) {
+        throw new Error(result.payload as string);
+      }
+    },
+    [dispatch, projectId]
+  );
+
   const handleRequestNewAccessToken = useCallback(async () => {
-    if (!projectId) return;
+    // Throws, like every other action here. Resolving `undefined` on this path
+    // was the other half of the ambiguity below: a caller could not tell "there
+    // is no project" from "the refresh produced nothing", and the declared
+    // `string | undefined` advertised a resolved-undefined that no other path
+    // produces any more.
+    if (!projectId) {
+      throw new Error("No projectId available.");
+    }
 
     const result = await dispatch(requestNewAccessTokenThunk({ projectId }));
-    
-    if (requestNewAccessTokenThunk.fulfilled.match(result)) {
+
+    // Guard on the payload, and THROW on failure.
+    //
+    // This used to return `undefined` for every failure — including a rejected
+    // refresh and a stored entry with no refresh token at all — which is
+    // indistinguishable from the no-projectId early return above and reads as
+    // a successful call that simply had nothing to do. Every other action on
+    // this hook throws on failure; this one now agrees with them.
+    if (
+      requestNewAccessTokenThunk.fulfilled.match(result) &&
+      result.payload
+    ) {
       return result.payload;
     }
+
+    throw new Error(
+      (typeof result.payload === "string" && result.payload) ||
+        "Failed to request a new access token"
+    );
   }, [dispatch, projectId]);
 
   const handleSetRefreshToken = useCallback((token: React.SetStateAction<string | null>) => {
@@ -196,6 +250,7 @@ export default function useAuth(): UseAuthValues {
     signInWithEmailAndPassword: handleSignInWithEmailAndPassword,
     signOut: handleSignOut,
     changePassword: handleChangePassword,
+    setPassword: handleSetPassword,
     requestNewAccessToken: handleRequestNewAccessToken,
   };
 }

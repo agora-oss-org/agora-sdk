@@ -30,9 +30,14 @@ cd "$(dirname "$0")"
 #     basenames), AFTER the scope rules. Inverts the identifier half of upstream's
 #     rebrand; agora keeps the Replyke* convention. Excludes package.json (brand
 #     prose/URLs there are merge-resolved) and never runs before @sublay/ is gone.
+# Only the four packages agora builds and publishes are renamed. Upstream's other packages
+# (cli, js, node, ui-core-*) plus registry/ and playground/ stay byte-identical to upstream so
+# merges into them never conflict — they are not workspace members here (pnpm-workspace.yaml).
+PKGS=(packages/core packages/react-js packages/react-native packages/expo)
+
 SUBST='s{(["'\''])\@replyke/}{$1\@agora-sdk/}g; s{(["'\''])\@sublay/}{$1\@agora-sdk/}g; s{\@agora/}{\@agora-sdk/}g'
 
-find packages -type f \( -name '*.ts' -o -name '*.tsx' -o -name 'package.json' \) \
+find "${PKGS[@]}" -type f \( -name '*.ts' -o -name '*.tsx' -o -name 'package.json' \) \
   -not -path '*/node_modules/*' -not -path '*/dist/*' -print0 \
   | xargs -0 perl -i -pe "$SUBST"
 
@@ -54,7 +59,7 @@ while IFS= read -r f; do
   nf="${f//Sublay/Replyke}"; nf="${nf//sublay/replyke}"
   [ "$f" = "$nf" ] && continue
   git mv "$f" "$nf" 2>/dev/null || mv "$f" "$nf"
-done < <(find packages -type f \( -name '*sublay*' -o -name '*Sublay*' \) \
+done < <(find "${PKGS[@]}" -type f \( -name '*sublay*' -o -name '*Sublay*' \) \
            -not -path '*/node_modules/*' -not -path '*/dist/*')
 
 # (b) Rewrite the identifiers themselves, case-preserving.
@@ -62,15 +67,15 @@ done < <(find packages -type f \( -name '*sublay*' -o -name '*Sublay*' \) \
 # never in prose like `api.sublay.io`. `sublay` (lower-case) must skip pure
 # comment lines (`^\s*//`) to avoid corrupting attribution prose and URL refs
 # that legitimately say "sublay" when describing upstream's convention.
-find packages -type f \( -name '*.ts' -o -name '*.tsx' \) \
+find "${PKGS[@]}" -type f \( -name '*.ts' -o -name '*.tsx' \) \
   -not -path '*/node_modules/*' -not -path '*/dist/*' -print0 \
   | xargs -0 perl -i -pe 's/Sublay/Replyke/g; s/sublay/replyke/g unless /^\s*\/\//'
 
 # Count leftovers: quoted @replyke/@sublay imports, any @agora/ ref, OR any
 # stray Sublay/sublay identifier in source (expect 0). Unquoted @replyke in
 # attribution comments is intentional and not counted.
-remaining=$( { grep -rEl "[\"']@replyke/|[\"']@sublay/|@agora/" packages package.json --include='*.ts' --include='*.tsx' --include='*.json' 2>/dev/null || true; } | { grep -vE 'node_modules|/dist/' || true; } | wc -l | tr -d ' ')
-idents=$( find packages -type f \( -name '*.ts' -o -name '*.tsx' \) \
+remaining=$( { grep -rEl "[\"']@replyke/|[\"']@sublay/|@agora/" "${PKGS[@]}" package.json --include='*.ts' --include='*.tsx' --include='*.json' 2>/dev/null || true; } | { grep -vE 'node_modules|/dist/' || true; } | wc -l | tr -d ' ')
+idents=$( find "${PKGS[@]}" -type f \( -name '*.ts' -o -name '*.tsx' \) \
   -not -path '*/node_modules/*' -not -path '*/dist/*' -print0 \
   | xargs -0 perl -ne 'if (/[Ss]ublay/ && !/^\s*\/\//) { print $ARGV, "\n"; close ARGV }' \
   | wc -l | tr -d ' ')

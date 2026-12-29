@@ -1,6 +1,5 @@
 // Modified from the original @replyke/core source.
-// Modifications Copyright 2026 Jenova Marie — loadMore sends `include` like page 1 does; exposes
-// updateCommentInTree (divergence #9).
+// Modifications Copyright 2026 Jenova Marie — exposes updateCommentInTree (divergence #9).
 // Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Comment, CommentIncludeParam } from "../../interfaces/models/Comment";
@@ -197,8 +196,6 @@ function useEntityComments(
           sortBy,
           sortDir,
           limit,
-          // Page 1 asks for it; without it here, comments from page 2 on
-          // arrive with no author.
           include,
           ...reputation,
         });

@@ -7,6 +7,7 @@ import type { User } from "../interfaces/models/User";
 import type { Conversation, ConversationPreview } from "../interfaces/models/Conversation";
 import type { ConversationMember } from "../interfaces/models/ConversationMember";
 import type { ChatMessage } from "../interfaces/models/ChatMessage";
+import type { ReputationGrant } from "../interfaces/models/ReputationGrant";
 
 export function makeConversation(overrides: Partial<Conversation> = {}): Conversation {
   return {
@@ -133,6 +134,8 @@ export function makeSpace(overrides: Partial<Space> = {}): Space {
     postingPermission: "anyone",
     visibility: "public",
     requireJoinApproval: false,
+    nsfw: false,
+    nsfwEffective: false,
     parentSpaceId: null,
     depth: 0,
     metadata: {},
@@ -265,6 +268,8 @@ export function makeEntity(overrides: Partial<Entity> = {}): Entity {
     scoreUpdatedAt: "2024-01-01T00:00:00.000Z",
     location: null,
     metadata: {},
+    nsfw: false,
+    nsfwEffective: false,
     topComment: null,
     createdAt: "2024-01-01T00:00:00.000Z",
     updatedAt: "2024-01-01T00:00:00.000Z",
@@ -275,6 +280,26 @@ export function makeEntity(overrides: Partial<Entity> = {}): Entity {
     moderatedById: null,
     moderatedByType: null,
     moderationReason: null,
+    ...overrides,
+  };
+}
+
+export function makeReputationGrant(
+  overrides: Partial<ReputationGrant> = {},
+): ReputationGrant {
+  return {
+    id: "grant-1",
+    sourceType: "user",
+    senderId: "user-1",
+    recipientId: "user-2",
+    amount: 10,
+    spaceId: null,
+    targetType: null,
+    targetId: null,
+    note: null,
+    metadata: null,
+    createdAt: "2024-01-01T00:00:00.000Z",
+    updatedAt: "2024-01-01T00:00:00.000Z",
     ...overrides,
   };
 }

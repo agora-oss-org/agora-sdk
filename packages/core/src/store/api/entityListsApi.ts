@@ -16,6 +16,7 @@ import type { TitleFilters } from "../../interfaces/entity-filters/TitleFilters"
 import type { ContentFilters } from "../../interfaces/entity-filters/ContentFilters";
 import type { AttachmentsFilters } from "../../interfaces/entity-filters/AttachmentsFilters";
 import type { KeywordsFilters } from "../../interfaces/entity-filters/KeywordsFilters";
+import type { NsfwFilter } from "../../interfaces/NsfwFilter";
 
 // Helper function to serialize objects using bracket notation (like Axios does)
 const serializeObject = (obj: any, prefix = ''): Record<string, any> => {
@@ -98,6 +99,7 @@ interface FetchEntitiesParams {
   titleFilters?: TitleFilters | null;
   contentFilters?: ContentFilters | null;
   attachmentsFilters?: AttachmentsFilters | null;
+  nsfwFilter?: NsfwFilter | null;
 
   // Agora ranking overrides (optional; ignored by stored algos). rankParams is a JSON-encoded
   // string of numeric tunables (e.g. '{"halfLifeHours":12}'); rankAnchor pins the decay clock
@@ -180,6 +182,7 @@ export const entityListsApi = baseApi.injectEndpoints({
         titleFilters,
         contentFilters,
         attachmentsFilters,
+        nsfwFilter,
         include,
         spaceReputationId,
         spaceReputationDescendants
@@ -218,6 +221,7 @@ export const entityListsApi = baseApi.injectEndpoints({
             contentFilters,
             attachmentsFilters,
             locationFilters,
+            nsfwFilter,
             include: include
               ? Array.isArray(include) ? include.join(',') : include
               : undefined,

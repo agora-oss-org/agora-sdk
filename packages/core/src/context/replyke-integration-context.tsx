@@ -1,5 +1,6 @@
 // Modified from the original @replyke/core source.
-// Modifications Copyright 2026 Jenova Marie — arms the auth boot latch during render (divergence #8).
+// Modifications Copyright 2026 Jenova Marie — runtime-injectable base URL via the `baseUrl` prop
+// (divergence #1).
 // Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 
 import React, { useEffect, useState } from "react";
@@ -13,7 +14,8 @@ import {
 import { selectInitialized } from "../store/slices/authSlice";
 import { ReplykeContext } from "./replyke-context";
 import useProjectData from "../hooks/projects/useProjectData";
-import { setApiBaseUrl, armAuthLatch, markAuthSettled } from "../config/runtime";
+import { setApiBaseUrl } from "../config/runtime";
+import useAuthGate from "../hooks/auth/useAuthGate";
 
 export interface ReplykeIntegrationProviderProps {
   children: ReactNode;
@@ -38,20 +40,18 @@ const AuthInitializer: React.FC<{
   const initialized = useReplykeSelector(selectInitialized);
   const [hasWaitedForManager, setHasWaitedForManager] = useState(false);
 
+  // Holds outbound requests until the bootstrap below settles. `children` still
+  // render immediately — only the requests wait.
+  useAuthGate(projectId);
+
   // Give AccountManager one microtask to register itself
   useEffect(() => {
     Promise.resolve().then(() => setHasWaitedForManager(true));
   }, []);
 
   useEffect(() => {
-    // Auth already bootstrapped (e.g. by OAuth callback, or redux-persist rehydration) — skip
-    // dispatching initializeAuthThunk. But skipping the thunk also skips its `finally`, which is
-    // the ONLY place that releases the boot latch (armAuthLatch() ran unconditionally during this
-    // provider's render) — so release it here too, or every parked content request hangs forever.
-    if (initialized) {
-      markAuthSettled();
-      return;
-    }
+    // Auth already bootstrapped (e.g. by OAuth callback) — skip
+    if (initialized) return;
 
     // Still waiting for the microtask check
     if (!hasWaitedForManager) return;
@@ -120,13 +120,6 @@ export const ReplykeIntegrationProvider: React.FC<ReplykeIntegrationProviderProp
 
   // Provide projectId via context so hooks can access it
   const data = useProjectData({ projectId });
-
-  // Agora divergence #8: arm the auth boot latch during render — parents render before children,
-  // so this beats any child hook's first request effect. initializeAuthThunk releases it (or
-  // AuthInitializer's terminal-skip path below). Must come after useProjectData, which is this
-  // provider's projectId guard — arming before it would wedge the latch on a misconfigured app,
-  // with nothing left alive to release it. (ReplykeProvider guards explicitly for the same reason.)
-  armAuthLatch();
 
   // No Redux Provider here - user provides their own
   return (

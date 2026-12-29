@@ -55,13 +55,25 @@ function useReplies({ commentId, sortBy, sortDir }: UseRepliesProps): UseReplies
   // alone is refused with 400 `comments/missing-entity-id`.
   const entityId = entity?.id;
 
+  const commentData = entityCommentsTree?.[commentId];
+  const present = !!commentData;
+  const wasPresent = useRef(present);
+
   // Every hook runs before the "comment not in the tree" return below: a comment
   // absent on one render and present on the next must not change the hook count.
   useEffect(() => {
-    if (page <= loadedPage.current) {
+    // A thread that outlives a tree reset (the highlighted thread renders from
+    // state, not from the tree) refetches its page when its node is re-added.
+    const reappeared = present && !wasPresent.current;
+    wasPresent.current = present;
+
+    if (page <= loadedPage.current && !(reappeared && page > 0)) {
       loadedPage.current = page;
       return;
     }
+    // No node, no fetch: fetched replies would be dropped anyway, since
+    // addCommentsToTree skips replies whose parent isn't in the tree.
+    if (!present) return;
     // Not a real comment yet (an optimistic temp id), or no entity to ask about.
     if (!commentId || !isUUID(commentId) || !entityId) return;
 
@@ -97,9 +109,8 @@ function useReplies({ commentId, sortBy, sortDir }: UseRepliesProps): UseReplies
     };
 
     loadReplies();
-  }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [page, present]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const commentData = entityCommentsTree?.[commentId];
   const hasMore = serverHasMore ?? (commentData?.comment.repliesCount ?? 0) > 0;
 
   const loadMore = useCallback(() => {

@@ -5,10 +5,7 @@ import {
   getAccessToken,
   registerTokenRefresher,
   hasTokenRefresher,
-  refreshAccessToken,
-  armAuthLatch,
-  markAuthSettled,
-  whenAuthSettled,
+  getTokenRefresher,
   __resetAuthTransportForTests,
 } from "./runtime";
 
@@ -61,82 +58,10 @@ describe("auth transport registry (divergence #8)", () => {
     expect(hasTokenRefresher()).toBe(true);
   });
 
-  it("refreshAccessToken resolves undefined when nothing is registered", async () => {
-    await expect(refreshAccessToken()).resolves.toBeUndefined();
-  });
-
-  it("shares one in-flight refresh across concurrent callers", async () => {
-    let resolveRefresh!: (t: string | undefined) => void;
-    const refresher = vi.fn(
-      () => new Promise<string | undefined>((r) => (resolveRefresh = r)),
-    );
+  it("getTokenRefresher hands back the registered refresher (undefined until one is)", async () => {
+    expect(getTokenRefresher()).toBeUndefined();
+    const refresher = async () => "fresh" as string | undefined;
     registerTokenRefresher(refresher);
-
-    const p1 = refreshAccessToken();
-    const p2 = refreshAccessToken();
-    resolveRefresh("fresh");
-
-    expect(await p1).toBe("fresh");
-    expect(await p2).toBe("fresh");
-    expect(refresher).toHaveBeenCalledTimes(1);
-  });
-
-  it("resolves undefined (never rejects) when the refresher throws", async () => {
-    registerTokenRefresher(() => Promise.reject(new Error("boom")));
-    await expect(refreshAccessToken()).resolves.toBeUndefined();
-  });
-
-  it("allows a new refresh after the previous one settles", async () => {
-    const refresher = vi
-      .fn()
-      .mockResolvedValueOnce("first")
-      .mockResolvedValueOnce("second");
-    registerTokenRefresher(refresher);
-
-    expect(await refreshAccessToken()).toBe("first");
-    expect(await refreshAccessToken()).toBe("second");
-    expect(refresher).toHaveBeenCalledTimes(2);
-  });
-
-  it("prefers an explicitly passed refresher over the registered one", async () => {
-    registerTokenRefresher(async () => "registered");
-    expect(await refreshAccessToken(async () => "explicit")).toBe("explicit");
-  });
-});
-
-describe("auth-settled latch (divergence #8)", () => {
-  afterEach(() => {
-    __resetAuthTransportForTests();
-  });
-
-  it("whenAuthSettled resolves immediately when the latch was never armed", async () => {
-    await expect(whenAuthSettled()).resolves.toBeUndefined();
-  });
-
-  it("parks callers after arming until markAuthSettled", async () => {
-    armAuthLatch();
-    let settled = false;
-    const waiter = whenAuthSettled().then(() => {
-      settled = true;
-    });
-
-    await new Promise((r) => setTimeout(r, 0));
-    expect(settled).toBe(false);
-
-    markAuthSettled();
-    await waiter;
-    expect(settled).toBe(true);
-  });
-
-  it("is one-shot: re-arming after settle does not close the latch again", async () => {
-    armAuthLatch();
-    markAuthSettled();
-    armAuthLatch();
-    await expect(whenAuthSettled()).resolves.toBeUndefined();
-  });
-
-  it("markAuthSettled is a safe no-op when the latch was never armed", async () => {
-    markAuthSettled();
-    await expect(whenAuthSettled()).resolves.toBeUndefined();
+    expect(getTokenRefresher()).toBe(refresher);
   });
 });

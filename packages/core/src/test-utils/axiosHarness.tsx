@@ -16,6 +16,7 @@ import type {
 
 import axiosPublic, { axiosPrivate } from "../config/axios";
 import { __resetAuthTransportForTests } from "../config/runtime";
+import { resetAuthGate } from "../config/authGate";
 import { replykeReducers } from "../store/replykeReducers";
 import { setTokens, setUser, setInitialized } from "../store/slices/authSlice";
 import {
@@ -154,6 +155,9 @@ export const axiosErrorWithStatus = toAxiosError;
 export function resetAxiosMocks(): void {
   __resetAuthTransportForTests();
   vi.restoreAllMocks();
+  // Module-level too: an armed gate leaking into the next test file would make
+  // its requests wait on a bootstrap that never comes.
+  resetAuthGate();
   axiosPrivate.interceptors.request.clear();
   axiosPrivate.interceptors.response.clear();
   axiosPublic.interceptors.request.clear();

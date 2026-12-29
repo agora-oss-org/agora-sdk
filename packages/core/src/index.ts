@@ -6,7 +6,17 @@
 // Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 
 // Helpers & Utilities
-export { handleError } from "./utils/handleError";
+export {
+  handleError,
+  setReplykeLogLevel,
+  getReplykeLogLevel,
+  type ReplykeLogLevel,
+} from "./utils/handleError";
+export {
+  SuspendedError,
+  isSuspendedError,
+  SUSPENDED_ERROR_CODE,
+} from "./errors/SuspendedError";
 export { keywordHelpers } from "./utils/keywordHelpers";
 export { safeMergeStyleProps } from "./helpers/safeMergeStyleProps";
 export { getUserName } from "./helpers/getUserName";
@@ -87,6 +97,7 @@ export {
   type SignInWithEmailAndPasswordProps,
   type ChangePasswordProps,
   type SignUpResult,
+  type SetPasswordProps,
   type RequestPasswordResetProps,
   type SendVerificationEmailProps,
   type VerifyEmailProps,
@@ -102,6 +113,7 @@ export {
   useRemoveAccount,
   useSignOutAll,
   type UseAccountsReturn,
+  type StoredAccount,
   type UseSwitchAccountReturn,
   type UseAddAccountReturn,
   type UseRemoveAccountReturn,
@@ -133,14 +145,107 @@ export {
 } from "./store/slices/authSlice";
 export { requestNewAccessTokenThunk } from "./store/slices/authThunks";
 
+// -- the account cap
+//
+// The message `signUpWithEmailAndPassword`, `signInWithEmailAndPassword` and
+// `verifyExternalUser` reject with once this device already holds
+// `MAX_ACCOUNTS` accounts. Exported so an app can recognise the cap without
+// string-matching a message it does not own. The two OAuth paths cannot reject
+// their caller (their entry point is synchronous and shared by both platforms)
+// and raise `accountLimitReached` instead — see `useAccounts`/`useAddAccount`.
+export { ACCOUNT_LIMIT_MESSAGE } from "./store/slices/authThunks";
+// The predicate behind that refusal, exported so an app can ask the same
+// question the SDK asks — "would admitting THIS id be a sixth account?" — over a
+// raw accounts map, without re-deriving the rule or its one exception. Pure and
+// read-only, with none of the corruption risk that keeps `upsertAccount`
+// unexported.
+//
+// It answers `false` for an id already in the map: re-authenticating an account
+// this device already stores is not an admission, and must work at the cap.
+// That is what makes it different from `useAddAccount().canAddAccount`, which
+// knows no id and can only ask whether there is a free slot at all.
+export { wouldExceedAccountLimit } from "./store/slices/accountsSlice";
+
 // -- account storage
 export type { AccountStorage } from "./interfaces/AccountStorage";
+
+// -- persisted-account validation (for the storage adapters in expo /
+//    react-js / react-native), alongside the store internals above
+//
+// Not part of the app-facing surface. It is exported only because the three
+// adapters live in separately published packages and consume core through its
+// single entry point, so a module they can all import is the only way this
+// logic exists once. An app has no persisted map to validate — core is the
+// only writer — and these names carry no compatibility promise.
+export {
+  readStoredAccountEntry,
+  readStoredDeviceIdentifier,
+  readStoredMapFields,
+  readStoredAccountMap,
+  type StoredMapFields,
+} from "./config/storedAccountMap";
 export {
   MAX_ACCOUNTS,
+  // `isAccountPushEnabled` is REPORTED STATE — what a per-account push switch
+  // renders as `checked`, with an absent preference reading as enabled. It is
+  // not the rule the SDK uses to decide whether to create a binding; that one
+  // requires an explicit opt-in and is internal, so a binding is never created
+  // for an account that has not asked for one.
+  isAccountPushEnabled,
+  accountNeedsReauth,
+  accountNeedsPushRebind,
+  selectAccounts,
+  selectActiveAccountId,
+  selectSignedOut,
+  selectAccountLimitReached,
+  selectDeviceIdentifier,
   type AccountSummary,
   type AccountEntry,
   type AccountMap,
 } from "./store/slices/accountsSlice";
+
+// -- account-transition primitives (R8)
+//
+// Composable pieces for integrators who drive their own account UI, WITHOUT
+// re-exposing the footguns underneath. Deliberately absent:
+//
+//   - `setActiveAccount` — an unguarded assignment, so publishing it would make
+//     "`activeAccountId` names a key that is not in `accounts`" a supported
+//     public operation. That corrupt shape is precisely what this surface
+//     exists to prevent.
+//   - `upsertAccount` — the reducer that enforces the account cap.
+//   - `removeAccount` — the bare reducer only mutates local state; dispatching
+//     it drops an account without signing it out server-side or unbinding its
+//     push. `useRemoveAccount` performs the whole flow and is the public
+//     surface.
+//
+// `activateStoredAccount` is the validated equivalent of the first: it proves
+// the stored account's credential out of band, and only then tears the current
+// session down and selects the new one. There is no selection rollback, because
+// a failure never changes the selection — it rejects with everything exactly as
+// it was. It takes `getState` alongside `dispatch`: reading the target's stored
+// entry and persisting the successor the exchange rotates into are both part of
+// the sequence, and neither is reachable from `dispatch` alone.
+export {
+  activateStoredAccount,
+  AccountTransitionError,
+  ACCOUNT_TRANSITION_FAILED_MESSAGE,
+  type ActivateStoredAccountArgs,
+} from "./hooks/auth/accountTransition";
+export { resetAccountScopedState } from "./store/actions";
+export { resetAuth } from "./store/slices/authSlice";
+export { clearUser } from "./store/slices/userSlice";
+// `setSignedOut` completes that set. The other three clear the SESSION; none of
+// them touches `accountsSlice`, so a hand-rolled teardown left `signedOut:
+// false` with an account still selected — and the next launch read that as "the
+// user has never picked an account", re-activated it and restored its refresh
+// token. The app signed itself back in. Dispatch `setSignedOut(true)` to record
+// that ending the session was deliberate; `setActiveAccount` clears it again on
+// the next activation, so nothing has to unset it by hand.
+//
+// A plain boolean, with none of the corruption risk that keeps
+// `setActiveAccount` unexported.
+export { setSignedOut } from "./store/slices/accountsSlice";
 
 // -- (current) user
 export {
@@ -148,6 +253,7 @@ export {
   useUserActions,
   type UseUserProps,
   type UseUserValues,
+  type ActiveSuspension,
   type UpdateUserParams,
 } from "./hooks/user";
 
@@ -165,8 +271,11 @@ export {
 export {
   usePushRegistration,
   useNotificationPreferences,
+  useAccountPushToggle,
   type UsePushRegistrationValues,
   type UseNotificationPreferencesValues,
+  type UseAccountPushToggleValues,
+  type SetAccountPushEnabledParams,
 } from "./hooks/push";
 export type {
   PushTokenAdapter,
@@ -266,6 +375,18 @@ export {
   type FetchEventRsvpsProps,
 } from "./hooks/events";
 
+// -- reputation
+export {
+  useCreateReputationGrant,
+  useFetchManyReputationGrants,
+  useFetchManyReputationGrantsWrapper,
+  type CreateReputationGrantProps,
+  type FetchManyReputationGrantsProps,
+  type FetchManyReputationGrantsResponse,
+  type UseFetchManyReputationGrantsWrapperProps,
+  type UseFetchManyReputationGrantsWrapperValues,
+} from "./hooks/reputation";
+
 // -- entity lists
 export {
   useEntityList,
@@ -283,8 +404,10 @@ export {
 // -- custom tables
 export {
   useTable,
+  useTableRow,
   type UseTableOptions,
   type UseTableValues,
+  type UseTableRowValues,
 } from "./hooks/tables";
 
 // -- spaces
@@ -310,16 +433,14 @@ export {
   useUpdateMemberRole,
   useApproveMember,
   useDeclineMember,
-  useRemoveMember,
+  useBanMember,
   useUnbanMember,
   useModerateSpaceEntity,
   useModerateSpaceComment,
+  useSetSpaceEntityNsfw,
   useSpacePermissions,
   useSpaceMentions,
   useCheckMyMembership,
-  // Digest config hooks
-  useFetchDigestConfig,
-  useUpdateDigestConfig,
   // Rule hooks
   useCreateRule,
   useUpdateRule,
@@ -349,16 +470,15 @@ export {
   type UpdateMemberRoleProps,
   type ApproveMemberProps,
   type DeclineMemberProps,
-  type RemoveMemberProps,
+  type BanMemberProps,
   type UnbanMemberProps,
   type ModerateSpaceEntityProps,
   type ModerateSpaceCommentProps,
+  type SetSpaceEntityNsfwProps,
   type UseSpacePermissionsProps,
   type UseSpacePermissionsValues,
   type UseSpaceMentionsProps,
   type UseSpaceMentionsValues,
-  type FetchDigestConfigProps,
-  type UpdateDigestConfigProps,
   type CreateRuleProps,
   type UpdateRuleProps,
   type DeleteRuleProps,
@@ -366,6 +486,62 @@ export {
   type FetchManyRulesProps,
   type ReorderRulesProps,
 } from "./hooks/spaces";
+
+// -- workspaces
+export {
+  useCreateWorkspace,
+  useFetchWorkspace,
+  useFetchManyWorkspaces,
+  useFetchManyWorkspacesWrapper,
+  useUpdateWorkspace,
+  useUpdateWorkspaceInheritFlag,
+  useDeleteWorkspace,
+  useTransferWorkspaceOwnership,
+  useFetchWorkspaceMembers,
+  useFetchWorkspaceMemberStanding,
+  useUpdateWorkspaceMember,
+  useRemoveWorkspaceMember,
+  useLeaveWorkspace,
+  useRemoveWorkspaceMemberFromSubtree,
+  useCreateWorkspaceInvite,
+  useFetchWorkspaceInvites,
+  useRevokeWorkspaceInvite,
+  useResendWorkspaceInvite,
+  useFetchMyWorkspaceInvites,
+  useAcceptWorkspaceInvite,
+  useDeclineWorkspaceInvite,
+  useFetchWorkspaceAuthority,
+  type CreateWorkspaceProps,
+  type FetchWorkspaceProps,
+  type FetchManyWorkspacesParams,
+  type UseFetchManyWorkspacesWrapperProps,
+  type UseFetchManyWorkspacesWrapperValues,
+  type UpdateWorkspaceProps,
+  type UpdateWorkspaceInheritFlagProps,
+  type DeleteWorkspaceProps,
+  type DeleteWorkspaceResponse,
+  type TransferWorkspaceOwnershipProps,
+  type FetchWorkspaceMembersProps,
+  type FetchWorkspaceMemberStandingProps,
+  type UpdateWorkspaceMemberProps,
+  type RemoveWorkspaceMemberProps,
+  type LeaveWorkspaceProps,
+  type RemoveWorkspaceMemberFromSubtreeProps,
+  type RemoveWorkspaceMemberFromSubtreeResponse,
+  type SkippedWorkspace,
+  type CreateWorkspaceInviteProps,
+  type FetchWorkspaceInvitesProps,
+  type FetchWorkspaceInvitesResponse,
+  type RevokeWorkspaceInviteProps,
+  type RevokeWorkspaceInviteResponse,
+  type ResendWorkspaceInviteProps,
+  type FetchMyWorkspaceInvitesResponse,
+  type AcceptWorkspaceInviteProps,
+  type AcceptWorkspaceInviteResponse,
+  type DeclineWorkspaceInviteProps,
+  type DeclineWorkspaceInviteResponse,
+  type FetchWorkspaceAuthorityProps,
+} from "./hooks/workspaces";
 
 // -- space lists
 export {
@@ -507,22 +683,43 @@ export {
   type ConnectionData,
 } from "./hooks/relationships/connections";
 
+// -- blocks
+export {
+  useBlockUser,
+  useUnblockUser,
+  useFetchBlockStatus,
+  useFetchBlockedUsers,
+  useBlockManager,
+  type BlockUserProps,
+  type UnblockUserProps,
+  type FetchBlockStatusProps,
+  type BlockStatusResponse,
+  type FetchBlockedUsersParams,
+  type BlockedUser,
+  type UseBlockManagerProps,
+  type UseBlockManagerValues,
+} from "./hooks/relationships/blocks";
+
 // -- reports
 export {
   useCreateReport,
   useFetchModeratedReports,
   useHandleSpaceEntityReport,
   useHandleSpaceCommentReport,
+  useHandleSpaceChatReport,
   type UseCreateReportProps,
   type CreateReportProps,
   type CreateCommentReportProps,
   type CreateEntityReportProps,
+  type CreateMessageReportProps,
+  type ReportTargetType,
   type FetchModeratedReportsParams,
   type ReportUserReport,
   type Report,
   type HandleSpaceEntityReportParams,
   type HandleReportResponse,
   type HandleSpaceCommentReportParams,
+  type HandleSpaceChatReportParams,
 } from "./hooks/reports";
 
 // -- general
@@ -606,6 +803,14 @@ export type {
 } from "./interfaces/models/Event";
 export type { Collection } from "./interfaces/models/Collection";
 export type {
+  ReputationGrant,
+  ReputationGrantSourceType,
+  ReputationGrantTargetType,
+  ReputationGrantTargetFilter,
+  NullableReputationGrantTargetFilter,
+  GrantSummary,
+} from "./interfaces/models/ReputationGrant";
+export type {
   TableRow,
   TableQuery,
   DbFilter,
@@ -644,12 +849,31 @@ export type {
   ApproveMemberResponse,
   DeclineMemberResponse,
   DeleteSpaceResponse,
-  DigestConfig,
-  UpdateDigestConfigProps as UpdateDigestConfigBody,
   SpaceInclude,
   SpaceIncludeArray,
   SpaceIncludeParam,
 } from "./interfaces/models/Space";
+export type {
+  Workspace,
+  WorkspaceInvitation,
+  MyWorkspaceInvitation,
+  WorkspaceInvitationInviter,
+  WorkspaceCapability,
+  WorkspaceInvitationStatus,
+  WorkspaceAuthorityReason,
+  WorkspaceAuthorityReasonDetail,
+  WorkspaceInclude,
+  WorkspaceIncludeArray,
+  WorkspaceIncludeParam,
+  WorkspaceRosterReason,
+  WorkspaceRosterEntry,
+  WorkspaceRosterResponse,
+  WorkspaceRosterCountsResponse,
+  WorkspaceMember,
+  WorkspaceStandingUser,
+  WorkspaceMemberStanding,
+  WorkspaceAuthority,
+} from "./interfaces/models/Workspace";
 export type {
   SpaceMember,
   SpaceMemberRole,
@@ -658,10 +882,12 @@ export type {
   SpaceMembersResponse,
   SpaceTeamResponse,
 } from "./interfaces/models/SpaceMember";
-export type {
-  SpaceListSortByOptions,
-  SpaceListFilters,
-} from "./interfaces/SpaceListSortByOptions";
+export type { SpaceListSortByOptions } from "./interfaces/SpaceListSortByOptions";
+// `SpaceListFilters` is exported from the slice, which is the definition
+// `useSpaceList` actually accepts. A second, unused declaration used to live in
+// `interfaces/SpaceListSortByOptions.ts` and was the one exported here — its
+// shape (`search`, `visibility`) matched no real filter.
+export type { SpaceListFilters } from "./store/slices/spaceListsSlice";
 export type { SpaceBreadcrumb } from "./interfaces/SpaceBreadcrumb";
 export type {
   SpaceReputationContextParams,
@@ -688,6 +914,8 @@ export {
   validateSortType,
 } from "./interfaces/EntityListSortByOptions";
 export type { TimeFrame } from "./interfaces/TimeFrame";
+export type { NsfwFilter } from "./interfaces/NsfwFilter";
+export type { BlockedFilter } from "./interfaces/BlockedFilter";
 export type {
   Connection,
   EstablishedConnection,
@@ -731,7 +959,6 @@ export {
   useTotalUnreadCount,
   useUnreadConversationCount,
   useMarkConversationAsRead,
-  useReportMessage,
   useConversationData,
   useTypingIndicator,
   useChatSocket,
@@ -770,7 +997,6 @@ export type {
   UseMessageThreadProps,
   UseMessageThreadValues,
   UseMarkConversationAsReadProps,
-  ReportMessageParams,
   UseConversationDataProps,
   UseConversationDataValues,
   UseTypingIndicatorProps,

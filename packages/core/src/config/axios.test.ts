@@ -2,15 +2,14 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import axios from "axios";
 import type { InternalAxiosRequestConfig } from "axios";
 
-import axiosPublic, { axiosPrivate, withAuthTransport } from "./axios";
+import axiosPublic, { axiosPrivate, withAuthTransport, REQUEST_TIMEOUT_MS } from "./axios";
 import {
   getApiBaseUrl, getRequestTimeout,
   registerAccessTokenGetter,
   registerTokenRefresher,
-  armAuthLatch,
-  markAuthSettled,
   __resetAuthTransportForTests,
 } from "./runtime";
+import { armAuthGate, syncAuthGate, resetAuthGate } from "./authGate";
 import {
   stubAxiosAdapter,
   okAxiosResponse,
@@ -58,11 +57,42 @@ describe("config/axios", () => {
   it("exposes two distinct instances", () => {
     expect(axiosPrivate).not.toBe(axiosPublic);
   });
+
+  it("defaults to upstream's finite request timeout", () => {
+    // Without one, a connection that is accepted and never answered leaves the
+    // promise pending forever. Agora divergence (#11): the value is runtime-configurable
+    // (config/runtime.ts) rather than baked onto `defaults.timeout`, and defaults to
+    // upstream's REQUEST_TIMEOUT_MS.
+    expect(REQUEST_TIMEOUT_MS).toBeGreaterThan(0);
+    expect(Number.isFinite(REQUEST_TIMEOUT_MS)).toBe(true);
+    expect(getRequestTimeout()).toBe(REQUEST_TIMEOUT_MS);
+  });
+
+  it("carries that timeout into every request the public instance issues", () => {
+    // Asserted through a real request so the configured value and the request
+    // that actually goes out cannot drift.
+    let seen: unknown;
+    const restore = axiosPublic.defaults.adapter;
+    stubAxiosAdapter(axiosPublic, async (config) => {
+      seen = config.timeout;
+      return okAxiosResponse({}, 200, config);
+    });
+
+    return axiosPublic
+      .get("/anything")
+      .then(() => {
+        expect(seen).toBe(getRequestTimeout());
+      })
+      .finally(() => {
+        axiosPublic.defaults.adapter = restore;
+      });
+  });
 });
 
 describe("withAuthTransport (divergence #8)", () => {
   afterEach(() => {
     __resetAuthTransportForTests();
+    resetAuthGate();
     vi.restoreAllMocks();
   });
 
@@ -126,8 +156,9 @@ describe("withAuthTransport (divergence #8)", () => {
     expect(adapter.mock.calls[0][0].headers.Authorization).toBe("Bearer store-token");
   });
 
-  it("parks non-auth requests on the armed latch while /auth/ requests fly (deadlock guard)", async () => {
-    armAuthLatch();
+  it("parks non-auth requests on the armed gate while /auth/ requests fly (deadlock guard)", async () => {
+    armAuthGate();
+    syncAuthGate({ accessToken: null, initialized: false });
     const adapter = okAdapter();
     const instance = makeInstance(adapter);
 
@@ -138,13 +169,16 @@ describe("withAuthTransport (divergence #8)", () => {
     await instance.post("/project-1/auth/request-new-access-token", {});
     expect(adapter).toHaveBeenCalledTimes(1);
 
-    markAuthSettled();
+    syncAuthGate({ accessToken: "arrived-token", initialized: true });
     await parked;
     expect(adapter).toHaveBeenCalledTimes(2);
+    // The parked request carries the token that ARRIVED, not the one it started with.
+    expect(adapter.mock.calls[1][0].headers.Authorization).toBe("Bearer arrived-token");
   });
 
-  it("does not park an /auth/ request on an armed latch, and still attaches the token (change-password during boot)", async () => {
-    armAuthLatch();
+  it("does not park an /auth/ request on an armed gate, and still attaches the token (change-password during boot)", async () => {
+    armAuthGate();
+    syncAuthGate({ accessToken: null, initialized: false });
     registerAccessTokenGetter(() => "store-token");
     const adapter = okAdapter();
     const instance = makeInstance(adapter);
@@ -192,6 +226,26 @@ describe("withAuthTransport (divergence #8)", () => {
     const [r1, r2] = await Promise.all([p1, p2]);
     expect(r1.data).toEqual({ ok: true });
     expect(r2.data).toEqual({ ok: true });
+  });
+
+  it("does not refresh or retry a 401 on a request that carried its own Authorization header", async () => {
+    // Upstream's push reconciliation sends a NON-active account's token explicitly over the
+    // public instance. Retrying it with a refreshed token would re-send it as the ACTIVE
+    // account — binding the device to the wrong user.
+    registerAccessTokenGetter(() => "active-token");
+    const refresher = vi.fn(async () => "fresh-active-token" as string | undefined);
+    registerTokenRefresher(refresher);
+    const adapter = refreshableAdapter();
+    const instance = makeInstance(adapter);
+
+    await expect(
+      instance.post("/project-1/push-notifications/devices", {}, {
+        headers: { Authorization: "Bearer other-account-token" },
+      }),
+    ).rejects.toMatchObject({ response: { status: 401 } });
+
+    expect(refresher).not.toHaveBeenCalled();
+    expect(adapter).toHaveBeenCalledTimes(1);
   });
 
   it("rejects with the original 401 when the refresh yields no token", async () => {

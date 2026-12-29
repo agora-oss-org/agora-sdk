@@ -1,43 +1,51 @@
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import React from "react";
-import { describe, it, expect, vi } from "vitest";
+import { render } from "@testing-library/react";
 
-// The provider override is a thin wrapper, so it is tested as a function: call it and read
-// the props of the core provider element it returns. No renderer needed.
-// vi.hoisted: vi.mock factories are hoisted above ordinary top-level variables.
-const { CoreProvider } = vi.hoisted(() => ({ CoreProvider: () => null }));
+const useAccountSync = vi.fn();
+const useProject = vi.fn();
 
-vi.mock("@agora-sdk/core", () => ({ ReplykeProvider: CoreProvider }));
-vi.mock("./AccountManager", () => ({ default: () => null }));
-vi.mock("./PushTokenAdapter", () => ({}));
-vi.mock("./hooks/useOAuthSignIn", () => ({ default: () => ({}) }));
+vi.mock("expo-secure-store", () => ({
+  getItemAsync: vi.fn(),
+  setItemAsync: vi.fn(),
+  deleteItemAsync: vi.fn(),
+}));
 
-import { ReplykeProvider, AgoraProvider } from "./index";
+vi.mock("expo-notifications", () => ({}));
+vi.mock("expo-web-browser", () => ({ openAuthSessionAsync: vi.fn() }));
+vi.mock("expo-linking", () => ({ createURL: vi.fn(() => "replyke://auth") }));
 
-type ProviderProps = Parameters<typeof ReplykeProvider>[0];
-const call = (props: ProviderProps) =>
-  (ReplykeProvider as unknown as (p: ProviderProps) => React.ReactElement<any>)(props);
+vi.mock("@agora-sdk/core", () => ({
+  ReplykeProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  ReplykeIntegrationProvider: ({ children }: { children: React.ReactNode }) => (
+    <>{children}</>
+  ),
+  useAccountSync: (...args: unknown[]) => useAccountSync(...args),
+  useProject: () => useProject(),
+  handleError: vi.fn(),
+}));
 
-describe("ReplykeProvider (platform override)", () => {
-  // Divergence #1: without this a native app cannot leave the localhost default, because
-  // core has no public base-URL setter and the provider prop is the only way in.
-  it("forwards baseUrl to core's provider", () => {
-    const el = call({ projectId: "proj", baseUrl: "https://host.example/v7", children: null });
-    expect(el.type).toBe(CoreProvider);
-    expect(el.props.baseUrl).toBe("https://host.example/v7");
-  });
+import { ReplykeIntegrationProvider } from "./index";
+import { secureStoreStorage } from "./AccountManager";
 
-  it("forwards projectId and signedToken", () => {
-    const el = call({ projectId: "proj", signedToken: "jwt", children: null });
-    expect(el.props.projectId).toBe("proj");
-    expect(el.props.signedToken).toBe("jwt");
-  });
+beforeEach(() => {
+  useProject.mockReturnValue({ projectId: "test-project" });
+});
 
-  it("leaves baseUrl undefined when omitted, so core keeps its default", () => {
-    const el = call({ projectId: "proj", children: null });
-    expect(el.props.baseUrl).toBeUndefined();
-  });
+afterEach(() => {
+  vi.clearAllMocks();
+});
 
-  it("AgoraProvider is the same component", () => {
-    expect(AgoraProvider).toBe(ReplykeProvider);
+describe("expo provider overrides", () => {
+  it("ReplykeIntegrationProvider mounts AccountManager with the SecureStore adapter", () => {
+    render(
+      <ReplykeIntegrationProvider projectId="test-project">
+        <div>app</div>
+      </ReplykeIntegrationProvider>
+    );
+
+    expect(useAccountSync).toHaveBeenCalledTimes(1);
+    expect(useAccountSync.mock.calls[0][0]).toBe(secureStoreStorage);
+    expect(useAccountSync.mock.calls[0][1]).toBe("test-project");
   });
 });

@@ -9,6 +9,7 @@ import {
   type RtkQueryStore,
 } from "../../test-utils";
 import { tablesApi } from "./tablesApi";
+import { getApiBaseUrl } from "../../config/runtime";
 
 let fetchHandle: FetchMockHandle;
 let store: RtkQueryStore;
@@ -43,6 +44,29 @@ describe("tablesApi", () => {
     expect(call.url).toContain("/test-project/db/Events");
     expect(call.url).not.toContain("filters=");
     expect(call.url).not.toContain("includeDeleted=");
+  });
+
+  it("fetchTableRow builds a GET to the exact single-row route", async () => {
+    const rowId = "3f0d9f2e-1c4a-4b7e-9f11-0a2b3c4d5e6f";
+    fetchHandle.fetchMock.mockResolvedValueOnce(
+      jsonResponse({ row: { id: rowId, name: "alpha" } }),
+    );
+
+    await store.dispatch(
+      tablesApi.endpoints.fetchTableRow.initiate({
+        projectId: "test-project",
+        tableName: "Events",
+        rowId,
+      }),
+    );
+
+    const call = fetchHandle.calls()[0];
+    expect(call.method).toBe("GET");
+    // Full equality: a substring cannot catch an extra or reordered segment.
+    expect(call.url).toBe(
+      // Agora divergence (#1): the base URL is the runtime-injected one.
+      `${getApiBaseUrl()}/test-project/db/Events/${rowId}`,
+    );
   });
 
   it("serializes filters as a JSON string param and includeDeleted as a string boolean", async () => {

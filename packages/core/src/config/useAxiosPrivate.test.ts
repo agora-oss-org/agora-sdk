@@ -13,12 +13,36 @@ import {
   axiosErrorWithStatus,
   resetAxiosMocks,
 } from "../test-utils";
+import { armAuthGate, syncAuthGate, setAuthGateRefresher } from "./authGate";
 
 const mockedUseAuth = vi.mocked(useAuth);
 
-/** Any request not yet retried (no `.sent` flag) gets a 401; retries succeed. */
-// Agora divergence (#3): the reactive refresh triggers on HTTP 401 (token expired), not 403 —
-// the Agora server reserves 403 for authorization denials. The stub mirrors that contract.
+// `useAxiosPrivate` marks a request it has already refreshed-and-retried by
+// setting `config.sent` (the interceptor reaches it through axios' `any`-typed
+// error, so shipped code never needs this declared). The stub adapters below
+// read the flag off a properly typed config, so declare it here — test-only, so
+// the augmentation stays out of the published types.
+declare module "axios" {
+  interface InternalAxiosRequestConfig {
+    sent?: boolean;
+  }
+}
+
+/** Minimal unsigned JWT — only `exp` is ever read from it. */
+function jwtExpiringIn(seconds: number) {
+  const encode = (value: object) =>
+    Buffer.from(JSON.stringify(value))
+      .toString("base64")
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/, "");
+  return `${encode({ alg: "HS256" })}.${encode({
+    sub: "user-1",
+    exp: Math.floor((Date.now() + seconds * 1000) / 1000),
+  })}.sig`;
+}
+
+/** Any request not yet retried (no `.sent` flag) gets a 403; retries succeed. */
 function stubRefreshableAdapter() {
   return vi.fn(async (config: InternalAxiosRequestConfig & { sent?: boolean }) => {
     if (config.sent) return okAxiosResponse({ ok: true }, 200, config);
@@ -91,6 +115,30 @@ describe("useAxiosPrivate", () => {
     expect(requestNewAccessToken).toHaveBeenCalledTimes(1);
   });
 
+  it("does not refresh on a coded 403 (semantic rejection) and rejects as-is", async () => {
+    const requestNewAccessToken = vi.fn();
+    mockedUseAuth.mockReturnValue({
+      accessToken: "token-a",
+      requestNewAccessToken,
+    } as never);
+    const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
+      throw axiosErrorWithStatus(
+        403,
+        { code: "project/plan-required", error: "Paid plan required" },
+        config,
+      );
+    });
+    stubAxiosAdapter(axiosPrivate, adapter);
+
+    renderHook(() => useAxiosPrivate());
+
+    await expect(axiosPrivate.get("/a")).rejects.toMatchObject({
+      response: { status: 403, data: { code: "project/plan-required" } },
+    });
+    expect(requestNewAccessToken).not.toHaveBeenCalled();
+    expect(adapter).toHaveBeenCalledTimes(1);
+  });
+
   it("rejects the original error when the refresh fails to produce a token", async () => {
     const requestNewAccessToken = vi.fn().mockResolvedValue(undefined);
     mockedUseAuth.mockReturnValue({
@@ -128,21 +176,207 @@ describe("useAxiosPrivate", () => {
     expect(adapter.mock.calls[1][0].headers.Authorization).toBeUndefined();
   });
 
-  it("does not attach a garbage header when signed out (accessToken null)", async () => {
-    mockedUseAuth.mockReturnValue({
-      accessToken: null,
-      requestNewAccessToken: vi.fn(),
-    } as never);
-    const adapter = vi.fn(async (config: InternalAxiosRequestConfig) =>
-      okAxiosResponse({ ok: true }, 200, config),
-    );
-    stubAxiosAdapter(axiosPrivate, adapter);
+  describe("bare 401 recovery (replaces what `Bearer null` used to buy)", () => {
+    /** Any request not yet retried gets `status`; retries succeed. */
+    function stubStatusThenSuccess(status: number, data?: unknown) {
+      return vi.fn(async (config: InternalAxiosRequestConfig) => {
+        if (config.sent) return okAxiosResponse({ ok: true }, 200, config);
+        throw axiosErrorWithStatus(status, data, config);
+      });
+    }
 
-    renderHook(() => useAxiosPrivate());
-    await axiosPrivate.get("/x");
+    it("refreshes and retries on a bare 401, as it does on a bare 403", async () => {
+      // With no header sent, `requireUserAuth` answers 401 where it used to
+      // answer 403 for `Bearer null`. That recovery path has to survive.
+      const requestNewAccessToken = vi.fn().mockResolvedValue("fresh-token");
+      mockedUseAuth.mockReturnValue({
+        accessToken: null,
+        requestNewAccessToken,
+      } as never);
+      const adapter = stubStatusThenSuccess(401);
+      stubAxiosAdapter(axiosPrivate, adapter);
 
-    // Agora divergence (#8): upstream sent "Bearer null" here and relied on the server
-    // treating an invalid token as anonymous. The Agora server 401s garbage tokens.
-    expect(adapter.mock.calls[0][0].headers.Authorization).toBeUndefined();
+      renderHook(() => useAxiosPrivate());
+
+      await expect(axiosPrivate.get("/x")).resolves.toMatchObject({
+        status: 200,
+      });
+      expect(requestNewAccessToken).toHaveBeenCalledTimes(1);
+      expect(adapter.mock.calls[1][0].headers.Authorization).toBe(
+        "Bearer fresh-token",
+      );
+    });
+
+    it("refreshes on a 401 that carries a code (Agora divergence #3)", async () => {
+      // Upstream skips the refresh for a coded 401. Every Agora error carries a
+      // `code` — including the `auth/unauthorized` 401 for an expired access
+      // token — so on Agora a coded 401 is exactly the case that must refresh.
+      const requestNewAccessToken = vi.fn().mockResolvedValue("fresh-token");
+      mockedUseAuth.mockReturnValue({
+        accessToken: "token-a",
+        requestNewAccessToken,
+      } as never);
+      stubAxiosAdapter(
+        axiosPrivate,
+        stubStatusThenSuccess(401, { code: "auth/unauthorized" }),
+      );
+
+      renderHook(() => useAxiosPrivate());
+
+      await expect(axiosPrivate.get("/x")).resolves.toMatchObject({
+        status: 200,
+      });
+      expect(requestNewAccessToken).toHaveBeenCalledTimes(1);
+    });
+
+    it("rejects a bare 401 when there is nothing to refresh with", async () => {
+      // Genuinely signed out: one refresh attempt, then the original error —
+      // the same outcome and the same round-trip count as the old sentinel.
+      const requestNewAccessToken = vi.fn().mockResolvedValue(undefined);
+      mockedUseAuth.mockReturnValue({
+        accessToken: null,
+        requestNewAccessToken,
+      } as never);
+      stubAxiosAdapter(axiosPrivate, stubStatusThenSuccess(401));
+
+      renderHook(() => useAxiosPrivate());
+
+      await expect(axiosPrivate.get("/x")).rejects.toMatchObject({
+        response: { status: 401 },
+      });
+      expect(requestNewAccessToken).toHaveBeenCalledTimes(1);
+    });
+
+    it("retries a bare 401 only once", async () => {
+      const requestNewAccessToken = vi.fn().mockResolvedValue("fresh-token");
+      mockedUseAuth.mockReturnValue({
+        accessToken: null,
+        requestNewAccessToken,
+      } as never);
+      // Always 401, even on the retry.
+      const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
+        throw axiosErrorWithStatus(401, undefined, config);
+      });
+      stubAxiosAdapter(axiosPrivate, adapter);
+
+      renderHook(() => useAxiosPrivate());
+
+      await expect(axiosPrivate.get("/x")).rejects.toMatchObject({
+        response: { status: 401 },
+      });
+      expect(requestNewAccessToken).toHaveBeenCalledTimes(1);
+      expect(adapter).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe("with the auth gate armed", () => {
+    it("holds a mount-time request until the bootstrap lands, then sends the ARRIVED token", async () => {
+      // The exact cold-start shape: the interceptor is registered while
+      // `accessToken` is still null, and that closure is the one still running
+      // when the token arrives. Reading the closure would send `Bearer null` to
+      // an optionalUserAuth route, which answers 200-as-a-stranger with no
+      // error for anything to react to.
+      mockedUseAuth.mockReturnValue({
+        accessToken: null,
+        requestNewAccessToken: vi.fn(),
+      } as never);
+      const adapter = vi.fn(async (config: InternalAxiosRequestConfig) =>
+        okAxiosResponse({ ok: true }, 200, config),
+      );
+      stubAxiosAdapter(axiosPrivate, adapter);
+
+      armAuthGate();
+      syncAuthGate({ accessToken: null, initialized: false });
+
+      renderHook(() => useAxiosPrivate());
+
+      const inFlight = axiosPrivate.get("/feed");
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(adapter).not.toHaveBeenCalled();
+
+      syncAuthGate({ accessToken: "arrived-token", initialized: true });
+      await inFlight;
+
+      expect(adapter).toHaveBeenCalledTimes(1);
+      expect(adapter.mock.calls[0][0].headers.Authorization).toBe(
+        "Bearer arrived-token",
+      );
+    });
+
+    it("sends NO Authorization header when signed out", async () => {
+      // Previously emitted the literal `Bearer null`. That sentinel blocked
+      // tightening `optionalUserAuth` server-side: a signed-out visitor sending
+      // it to a public route would get a 403 instead of public content.
+      mockedUseAuth.mockReturnValue({
+        accessToken: null,
+        requestNewAccessToken: vi.fn(),
+      } as never);
+      const adapter = vi.fn(async (config: InternalAxiosRequestConfig) =>
+        okAxiosResponse({ ok: true }, 200, config),
+      );
+      stubAxiosAdapter(axiosPrivate, adapter);
+
+      armAuthGate();
+      syncAuthGate({ accessToken: null, initialized: true });
+
+      renderHook(() => useAxiosPrivate());
+      await axiosPrivate.get("/x");
+
+      // Verified non-vacuous: restoring the unconditional header fails this
+      // with `expected 'Bearer null' to be undefined`.
+      expect(adapter.mock.calls[0][0].headers.Authorization).toBeUndefined();
+    });
+
+    it("rotates a near-expiry token before the request leaves", async () => {
+      // The 30-minute-idle case: optionalUserAuth ignores an expired token
+      // rather than rejecting it, so there is no 403 to recover from.
+      const fresh = jwtExpiringIn(1800);
+      const requestNewAccessToken = vi.fn(async () => fresh);
+      mockedUseAuth.mockReturnValue({
+        accessToken: null,
+        requestNewAccessToken,
+      } as never);
+      const adapter = vi.fn(async (config: InternalAxiosRequestConfig) =>
+        okAxiosResponse({ ok: true }, 200, config),
+      );
+      stubAxiosAdapter(axiosPrivate, adapter);
+
+      armAuthGate();
+      setAuthGateRefresher(requestNewAccessToken);
+      syncAuthGate({ accessToken: jwtExpiringIn(-60), initialized: true });
+
+      renderHook(() => useAxiosPrivate());
+      await axiosPrivate.get("/x");
+
+      expect(requestNewAccessToken).toHaveBeenCalledTimes(1);
+      expect(adapter.mock.calls[0][0].headers.Authorization).toBe(
+        `Bearer ${fresh}`,
+      );
+    });
+
+    it("leaves an explicit Authorization header untouched without waiting", async () => {
+      mockedUseAuth.mockReturnValue({
+        accessToken: null,
+        requestNewAccessToken: vi.fn(),
+      } as never);
+      const adapter = vi.fn(async (config: InternalAxiosRequestConfig) =>
+        okAxiosResponse({ ok: true }, 200, config),
+      );
+      stubAxiosAdapter(axiosPrivate, adapter);
+
+      armAuthGate();
+      syncAuthGate({ accessToken: null, initialized: false });
+
+      renderHook(() => useAxiosPrivate());
+
+      await axiosPrivate.get("/x", {
+        headers: { Authorization: "Bearer explicit" },
+      });
+
+      expect(adapter.mock.calls[0][0].headers.Authorization).toBe(
+        "Bearer explicit",
+      );
+    });
   });
 });

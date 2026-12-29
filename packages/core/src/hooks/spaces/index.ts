@@ -48,8 +48,8 @@ export { default as useApproveMember } from "./useApproveMember";
 export type { ApproveMemberProps } from "./useApproveMember";
 export { default as useDeclineMember } from "./useDeclineMember";
 export type { DeclineMemberProps } from "./useDeclineMember";
-export { default as useRemoveMember } from "./useRemoveMember";
-export type { RemoveMemberProps } from "./useRemoveMember";
+export { default as useBanMember } from "./useBanMember";
+export type { BanMemberProps } from "./useBanMember";
 export { default as useUnbanMember } from "./useUnbanMember";
 export type { UnbanMemberProps } from "./useUnbanMember";
 
@@ -58,6 +58,8 @@ export { default as useModerateSpaceEntity } from "./useModerateSpaceEntity";
 export type { ModerateSpaceEntityProps } from "./useModerateSpaceEntity";
 export { default as useModerateSpaceComment } from "./useModerateSpaceComment";
 export type { ModerateSpaceCommentProps } from "./useModerateSpaceComment";
+export { default as useSetSpaceEntityNsfw } from "./useSetSpaceEntityNsfw";
+export type { SetSpaceEntityNsfwProps } from "./useSetSpaceEntityNsfw";
 
 // Mention hooks
 export { default as useSpaceMentions } from "./useSpaceMentions";
@@ -74,12 +76,6 @@ export type {
 } from "./useSpacePermissions";
 export { default as useCheckSlugAvailability } from "./useCheckSlugAvailability";
 export type { CheckSlugAvailabilityProps } from "./useCheckSlugAvailability";
-
-// Digest config hooks
-export { default as useFetchDigestConfig } from "./useFetchDigestConfig";
-export type { FetchDigestConfigProps } from "./useFetchDigestConfig";
-export { default as useUpdateDigestConfig } from "./useUpdateDigestConfig";
-export type { UpdateDigestConfigProps } from "./useUpdateDigestConfig";
 
 // Rule management hooks
 export {

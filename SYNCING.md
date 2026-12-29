@@ -38,23 +38,24 @@ upstream's improvements painless.
    Keeping both passes scripted is what makes upstream merges mechanical. Note: the script skips
    pure `//`-comment lines for the lowercase rule, so agora comments that reference the real
    `api.sublay.io` host or the "sublay rebrand" history are intentionally preserved.
-3. **Auth-flow behavior** — hand edits in 3 files, each marked with a `Modified from original
+3. **Auth-flow behavior** — hand edits in 4 files, each marked with a `Modified from original
    @replyke/core` header (Apache-2.0 §4(b)):
    - `core/src/store/slices/authThunks.ts` + `core/src/hooks/auth/useAuth.ts`:
      `signUpWithEmailAndPassword` resolves to a **`SignUpResult`** (`{ status: "signed_in" }` |
      `{ status: "confirmation_required", email }`) instead of `void`, so the UI can show a
      "check your email" state when the Agora server requires email confirmation. The new
      `SignUpResult` type is re-exported from `core/src/hooks/auth/index.ts` and `core/src/index.ts`.
-   - `core/src/store/slices/authThunks.ts`: sign-out now **always clears local auth state** even
-     if the server-side revoke fails (a stale/expired refresh token must not strand the user
-     signed in).
-   - `core/src/config/useAxiosPrivate.ts`: the reactive refresh interceptor triggers on **HTTP
-     401**, not upstream's 403. The Agora server returns **401** for an expired/invalid access
-     token (the spec-compliant code per RFC 9110 / RFC 6750) and reserves **403** for genuine
-     authorization denials (members-only spaces, ownership/operator gates). Keying refresh off 403
-     meant expiry never triggered a refresh (the request just failed until a full reload re-ran the
-     boot-path refresh), *and* every legitimate 403 uselessly hit the refresh endpoint. **Don't
-     "fix" this back to 403 when merging upstream** — 401 is correct for the Agora server contract.
+   - `core/src/config/useAxiosPrivate.ts` + `core/src/hooks/search/useAskContent.ts`: the
+     reactive refresh triggers on **any HTTP 401 and never on a 403**. Since v7.13.5 upstream
+     refreshes on a *bare* 401 or 403 — one whose body has no error `code` — because its auth
+     middleware answers with an empty body. **Every Agora error carries a `code`** (the 401 for an
+     expired access token is `auth/unauthorized`), so upstream's test would never fire here, and an
+     Agora **403** is a genuine authorization denial (members-only spaces, ownership/operator
+     gates) that a refresh cannot fix. Upstream's `SuspendedError` branch (a typed rejection for a
+     `user/suspended` 403) is kept as-is. **Don't take upstream's bare-401/403 condition when
+     merging** — on Agora it silently disables token refresh.
+   - (Sign-out always clearing local state was part of this item until the v7.13.5 sync — see
+     "Previously diverged, now dissolved into upstream.")
 
    Unlike #1 and #2, these are genuine behavioral forks from upstream and the **likely
    merge-conflict spots** if upstream refactors auth — re-apply them by hand, preserving upstream's
@@ -118,10 +119,10 @@ upstream's improvements painless.
    mechanical scope/identifier re-scope of upstream's names. On merge, these EOF/append blocks are
    very unlikely to conflict; if upstream restructures the entry files, re-apply the aliases by hand.
 
-8. **JWT-required reads (transport-layer auth)** — hand edits in 7 files (the five transport/auth
-   files already carried §4(b) headers, extended; the two provider files are newly marked —
-   `replyke-context.tsx`'s new header also retroactively covers divergence #1, which it had been
-   carrying unmarked). The Agora server requires a valid JWT on **all content routes** (hard
+8. **JWT-required reads (transport-layer auth)** — hand edits in 4 files, all already diverged
+   (`config/runtime.ts`, `config/axios.ts`, `store/slices/authThunks.ts`, `store/api/baseApi.ts`).
+   It was 7 files until the v7.13.5 sync, when upstream's own auth gate took over the boot latch
+   and the single-flight refresh (below). The Agora server requires a valid JWT on **all content routes** (hard
    sign-in wall — upstream Replyke serves reads publicly); its anonymous surface is just the
    pre-sign-in door (`/auth/*`, the OAuth entry points, and the `/projects/lean` provider
    bootstrap). Spec: `docs/superpowers/specs/2026-07-17-jwt-required-reads-design.md`.
@@ -148,33 +149,42 @@ upstream's improvements painless.
    diverged files paid for on every sync. It's also **safe against upstream drift**: anonymous
    reading being core to Replyke means upstream will keep *adding* public-instance read hooks, and
    every one lands under these interceptors automatically. Per-hook migration would import a new
-   untokened hook on every sync — a bug that only surfaces in production. Six shared transport
-   files (five already diverged) cover
-   every hook at once.
-   - `core/src/config/runtime.ts`: auth transport registry — access-token getter, token
-     refresher, process-wide single-flight refresh mutex, and a boot latch
-     (`armAuthLatch`/`markAuthSettled`/`whenAuthSettled`, default open). The getter/refresher are a
-     module-singleton rebound on every `initializeAuthThunk`, so two providers with different
-     `projectId`s on one page implicitly share one refresher — last to initialize wins for both.
-   - `core/src/config/axios.ts`: module-level `withAuthTransport` on **both** instances —
-     attaches the store token, parks non-`/auth/` requests on the boot latch, retries once
-     through the shared refresh on 401. `/auth/` URLs are exempt from the **latch** (the boot
-     refresh flows through the public instance before the latch resolves — gating it deadlocks
-     the SDK) and from the **401-refresh** (a failed sign-in's 401 must never trigger a refresh),
-     but they still **carry the token**: the server puts `requireAuth` on `/auth/change-password`,
-     `/auth/request-account-deletion`, and `/auth/confirm-account-deletion`, which the SDK calls
-     through the tokenless public instance (they 401'd before this change). Known limitation:
-     because the 401-refresh guard stays a blanket `/auth/` match, those authed auth routes get
-     the token but not refresh-and-retry — an expired token at call time surfaces the 401.
+   untokened hook on every sync — a bug that only surfaces in production. A few shared transport
+   files cover every hook at once.
+   **What upstream now does for us (v7.13.5).** Upstream built its own request-path auth gate:
+   `config/authGate.ts` (a boot gate armed in provider render by `hooks/auth/useAuthGate.ts`,
+   opened when the store's `auth.initialized` flips, with a 5-second ready timeout; it also
+   rotates a near-expiry token *before* the request leaves) and `config/refreshAccessToken.ts`
+   (one process-wide single-flight refresh). It also stopped sending `"Bearer null"`. Our own
+   boot latch (`armAuthLatch`/`markAuthSettled`/`whenAuthSettled`) and single-flight in
+   `runtime.ts`, and the latch-arming in the two provider files, **dissolved into those** — see
+   "Previously diverged" below. What is left is only what upstream, serving reads publicly, has no
+   reason to do:
+   - `core/src/config/runtime.ts`: the transport registry — `registerAccessTokenGetter` /
+     `getAccessToken` and `registerTokenRefresher` / `hasTokenRefresher` / `getTokenRefresher`.
+     A module singleton rebound on every `initializeAuthThunk`, so two providers with different
+     `projectId`s on one page share one refresher — last to initialize wins for both.
+   - `core/src/config/axios.ts`: module-level `withAuthTransport` on **both** instances. The
+     request side attaches the token through upstream's `getAuthorizedToken()` (so boot-time
+     requests wait at the gate and get the token that *arrived*); the response side retries once
+     on 401 through upstream's `refreshAccessToken()` with the registered refresher. `/auth/` URLs
+     skip the **gate** (the boot refresh flows through the public instance before the gate opens)
+     and the **401-refresh** (a failed sign-in's 401 must never trigger a refresh), but still
+     **carry the token**: the server puts `requireAuth` on `/auth/change-password`,
+     `/auth/request-account-deletion` and `/auth/confirm-account-deletion`. Known limitation:
+     because the 401-refresh guard is a blanket `/auth/` match, those routes get the token but not
+     refresh-and-retry.
+     **A request that arrives with its own `Authorization` header is never retried here.**
+     Upstream's push reconciliation (`hooks/push/reconcilePushBindings.ts`) sends a *non-active*
+     account's token over the public instance; retrying it with a refreshed token would re-send
+     it as the active account and bind the device to the wrong user. (On `axiosPrivate` that same
+     rule hands the retry to `useAxiosPrivate`'s own handler, which attached the header.)
    - `core/src/store/slices/authThunks.ts`: `initializeAuthThunk` registers the getter/refresher
-     (covers standard AND integration mode) and releases the latch in `finally`.
-   - `core/src/context/replyke-context.tsx` + `core/src/context/replyke-integration-context.tsx`:
-     arm the latch during render (parents render before children ⇒ beats any child fetch effect).
-   - `core/src/config/useAxiosPrivate.ts`: no more `"Bearer null"` when signed out; its reactive
-     refresh routes through the shared single-flight (the per-request `sent` flag is shared with
-     the module-level handler so a 401 is retried at most once).
-   - `core/src/store/api/baseApi.ts`: `dynamicBaseQuery` parks on the latch and retries once on
-     401 (RTK Query previously had no reactive refresh).
+     (covers standard AND integration mode). The gate opens off `setInitialized(true)` in its
+     `finally`, which is upstream's.
+   - `core/src/store/api/baseApi.ts`: `dynamicBaseQuery` retries once on 401 (RTK Query has no
+     reactive refresh of its own). Its `prepareHeaders` is upstream's gate-aware one.
+   - `core/src/config/useAxiosPrivate.ts`: nothing of #8 is left here — only the 401 rule of #3.
 
    Server counterpart: the Agora server replaces its group-wide `optionalAuth` with an `authWall`
    middleware — private by default, fail closed, mounted at `apps/api/src/routes/index.ts`
@@ -206,8 +216,9 @@ upstream's improvements painless.
        for again; adds `hasMore` and `loadMore()`. This file is restructured, not patched — the
        **likeliest conflict in this group** if upstream touches it. Original report:
        `docs/BUG_REPORT.md`.
-     - `core/src/hooks/comments/useEntityComments.tsx`: `loadMore` sends `include` like page 1
-       does (comments past the first page had no author); exposes `updateCommentInTree`.
+     - `core/src/hooks/comments/useEntityComments.tsx`: exposes `updateCommentInTree`. (Its
+       other fix — `loadMore` sending `include` past page 1 — was made upstream in v7.13.5 and
+       dissolved.)
      - `core/src/hooks/comments/useCommentSectionData.tsx`: `updateComment` puts the server's
        answer into the tree (upstream only logs "Implement!") and resolves to
        `Comment | undefined` instead of `void`; `commentTooShortCallback` is called with `?.()`.
@@ -281,10 +292,52 @@ so the history is legible — **do not re-add them**:
   `ChatMessage.createdAt/updatedAt` and `Conversation.lastMessageAt` to `string` and switched the
   optimistic send to `new Date().toISOString()` — identical to our fork fix. Dissolved in the v7.4.x
   sync.
+- **Boot latch + single-flight refresh** (was most of #8). Upstream v7.13.5 added
+  `config/authGate.ts`, `hooks/auth/useAuthGate.ts` and `config/refreshAccessToken.ts`, which hold
+  boot-time requests until auth is ready and coalesce refreshes — and go further than ours did
+  (pre-emptive rotation of a near-expiry token, a 5-second ready timeout, a gate that can
+  re-close). We took theirs and removed `armAuthLatch` / `markAuthSettled` / `whenAuthSettled` and
+  the single-flight from `config/runtime.ts`, the latch-arming from `replyke-context.tsx` and
+  `replyke-integration-context.tsx`, and "no `Bearer null`" from `useAxiosPrivate.ts` (upstream
+  dropped it too). What #8 still carries is listed under #8. Dissolved in the v7.13.5 sync.
+- **Sign-out always clears local state** (was part of #3, `authThunks.ts`). Upstream's sign-out
+  now proceeds with the local teardown on any server failure except one: the server's own
+  statement that a push **unbind** failed (`isUnbindFailure`), where the account is kept so the
+  user can retry instead of going on receiving notifications for an account they can no longer
+  reach. We took theirs verbatim. Dissolved in the v7.13.5 sync.
+- **`include` past page 1 of comments** (was part of #9, `useEntityComments.tsx`). Fixed upstream
+  the same way. Dissolved in the v7.13.5 sync.
+- **`useReplies` hook order** (was part of #9). Upstream moved the effect above the early return
+  too, and added two behaviors we folded into our version: no fetch while the comment is not in
+  the tree, and a refetch when it is re-added. The rest of the `useReplies` fix is still ours.
 - **Account-sync desync guard** (was part of #3, `useAccountSync.ts`). Upstream shipped the same
   corrupt-account-map guard and **improved** it (keys off the *refresh* token's `sub`, not the access
   token's, and also covers cross-tab account swaps). We took theirs verbatim. Dissolved in the v7.4.x
   sync.
+
+## Upstream code we carry but do not build
+
+Since v7.13.5 upstream is one large monorepo. Alongside the four packages we publish it holds
+`packages/cli`, `packages/js`, `packages/node`, `packages/ui-core-react-js`,
+`packages/ui-core-react-native`, plus `docs/`, `registry/`, `playground/`, `.githooks/` and
+`.github/scripts/`. On `agora` these are **kept in the tree byte-identical to upstream** — so a
+merge into them can never conflict — and are otherwise inert:
+
+- `pnpm-workspace.yaml` lists only `packages/core`, `react-js`, `react-native` and `expo` (upstream
+  globs `packages/**/*` and adds `registry` and `playground`). Nothing else is installed or built.
+- The root `tsconfig.json` `include` names the same four `src` trees.
+- `rename-to-agora.sh` renames only those four packages; the rest keep their `@sublay/*` names.
+- Root `package.json` keeps agora's scripts (`build-all`, `patch`/`minor`/`major`, `publish-*`);
+  upstream's `react:*` / `cli:*` / `node:*` / `js:*` / `ui-core:*` scripts are not taken.
+- The four packages' `package.json` drop upstream's `prepublishOnly` publish-target gate (it
+  enforces upstream's `main`/`v8` branch rules) and point `repository` at this repo.
+- Upstream's workflows (`test.yml`, `cli.yml`, `js.yml`, `node.yml`, `ui-core.yml`,
+  `v8-guard.yml`, `notify-outside-activity.yml`) are **deleted on `agora`**; `ci.yml` (which now
+  also runs the tests) and `publish.yml` are ours. Expect a modify/delete conflict on one of those
+  files whenever upstream edits it — resolve with `git rm`.
+
+These files are config, not SDK behavior, so they are not numbered divergences; they are the
+standing cost of upstream's consolidation.
 
 ## Sync workflow
 
@@ -304,6 +357,13 @@ git merge main
 #     @agora-sdk, and git takes ours unless upstream edited the exact same import line.
 #   - The 4 base-URL files above are the likely conflict spots if upstream refactors them —
 #     re-apply our env-driven version, keeping upstream's surrounding logic.
+
+#   Rename-only conflicts (upstream edited a line our rename also changed) resolve mechanically:
+#   re-run the 3-way merge for each conflicted file with the rename applied to the base and to
+#   upstream's side first (`git show :1:f`, `:3:f` through the script's two perl substitutions,
+#   then `git merge-file`). In the v7.13.5 sync that cleared 28 of 63 conflicts untouched.
+#   Take pnpm-lock.yaml from `main` and let `pnpm install` prune it to our four packages — basing
+#   it on agora's old lockfile resolved react and react-dom to different versions.
 
 # 3. Re-apply scope + identifiers to any NEW upstream code (idempotent).
 #    NEW upstream files arrive with @sublay/* scope and Sublay*/sublay* identifiers — the script

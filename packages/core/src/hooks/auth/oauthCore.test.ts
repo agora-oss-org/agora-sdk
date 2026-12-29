@@ -15,6 +15,21 @@ import {
   unstubFetchMock,
   jsonResponse,
 } from "../../test-utils";
+import { armAuthGate, syncAuthGate, resetAuthGate } from "../../config/authGate";
+
+/** Minimal unsigned JWT carrying a `sub` and a far-future `exp`. */
+function jwtFor(sub: string) {
+  const encode = (value: object) =>
+    Buffer.from(JSON.stringify(value))
+      .toString("base64")
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/, "");
+  return `${encode({ alg: "HS256" })}.${encode({
+    sub,
+    exp: Math.floor((Date.now() + 1_800_000) / 1000),
+  })}.sig`;
+}
 
 // Agora divergence (#1): OAuth helpers resolve the base URL at call time via getApiBaseUrl(),
 // which is runtime-injected (no hardcoded brand host). Configure the fixture's expected base URL.
@@ -64,6 +79,9 @@ describe("parseOAuthRedirectUrl", () => {
 describe("requestOAuthAuthorizationUrl", () => {
   afterEach(() => {
     unstubFetchMock();
+    // The gate's latches are module-level and shared across the whole run, so an
+    // armed gate would leak into every test after this block.
+    resetAuthGate();
   });
 
   it("POSTs to the authorize endpoint without an Authorization header", async () => {
@@ -103,6 +121,112 @@ describe("requestOAuthAuthorizationUrl", () => {
 
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect((init.headers as Record<string, string>).Authorization).toBe("Bearer token-a");
+  });
+
+  // `link` runs behind requireUserAuth and posts via raw `fetch`, so there is no
+  // interceptor to recover a rejected token. It resolves through the auth gate
+  // for the same reason the account-management thunks do — see authGate.ts.
+  it("holds a link request until the bootstrap settles, then sends the token that arrived", async () => {
+    const { fetchMock } = stubFetchMock(async () =>
+      jsonResponse({ authorizationUrl: "https://provider/link" }),
+    );
+
+    armAuthGate();
+    syncAuthGate({ accessToken: null, initialized: false });
+
+    // The caller reads null from Redux on a cold start — this used to be
+    // rejected outright by the platform hooks before anything could wait.
+    const pending = requestOAuthAuthorizationUrl({
+      projectId: "project-1",
+      endpoint: "link",
+      provider: "github",
+      redirectAfterAuth: "https://app.example.com/done",
+      accessToken: null,
+    });
+
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    syncAuthGate({ accessToken: "arrived-token", initialized: true });
+    await pending;
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect((init.headers as Record<string, string>).Authorization).toBe(
+      "Bearer arrived-token",
+    );
+  });
+
+  it("throws the signed-in message once the bootstrap confirms nobody is signed in", async () => {
+    const { fetchMock } = stubFetchMock(async () =>
+      jsonResponse({ authorizationUrl: "https://provider/link" }),
+    );
+
+    armAuthGate();
+    syncAuthGate({ accessToken: null, initialized: true });
+
+    await expect(
+      requestOAuthAuthorizationUrl({
+        projectId: "project-1",
+        endpoint: "link",
+        provider: "github",
+        redirectAfterAuth: "https://app.example.com/done",
+        accessToken: null,
+      }),
+    ).rejects.toThrow("Must be authenticated to link an OAuth provider.");
+
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses to link when the account switched while the request waited", async () => {
+    // Linking is a permanent write. A request parked at the gate must not
+    // resume and attach the provider to whichever account is active when it
+    // reopens — the user started this flow on a different one.
+    const { fetchMock } = stubFetchMock(async () =>
+      jsonResponse({ authorizationUrl: "https://provider/link" }),
+    );
+
+    const ownToken = jwtFor("user-1");
+    armAuthGate();
+    syncAuthGate({ accessToken: ownToken, initialized: true });
+    // The switch begins: the gate re-closes, parking the request.
+    syncAuthGate({ accessToken: null, initialized: false });
+
+    const pending = requestOAuthAuthorizationUrl({
+      projectId: "project-1",
+      endpoint: "link",
+      provider: "github",
+      redirectAfterAuth: "https://app.example.com/done",
+      accessToken: ownToken,
+    });
+
+    // The switch completes — the gate reopens holding user-2's token.
+    syncAuthGate({ accessToken: jwtFor("user-2"), initialized: true });
+
+    await expect(pending).rejects.toThrow(/active account changed/i);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("does not attach a gated token to the authorize endpoint", async () => {
+    // `authorize` is the sign-IN call. An armed gate returns whatever token is
+    // current rather than the null passed in, so consulting it here would send
+    // the already-signed-in user's bearer on a request that must be anonymous.
+    const { fetchMock } = stubFetchMock(async () =>
+      jsonResponse({ authorizationUrl: "https://provider/auth" }),
+    );
+
+    armAuthGate();
+    syncAuthGate({ accessToken: "someone-elses-token", initialized: true });
+
+    await requestOAuthAuthorizationUrl({
+      projectId: "project-1",
+      endpoint: "authorize",
+      provider: "google",
+      redirectAfterAuth: "https://app.example.com/done",
+    });
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect((init.headers as Record<string, string>).Authorization).toBeUndefined();
   });
 
   it("throws the server's error message on a non-ok response", async () => {

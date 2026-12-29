@@ -25,11 +25,11 @@ export interface UseOAuthSignInReturn {
  *
  * Usage (sign-in):
  *   const { initiateOAuth, handleOAuthCallback } = useOAuthSignIn();
- *   await initiateOAuth("google", "https://myapp.com/auth/callback");
+ *   await initiateOAuth({ provider: "google", redirectAfterAuth: "https://myapp.com/auth/callback" });
  *
  * Usage (link provider to current user):
  *   const { linkOAuthProvider, handleOAuthCallback } = useOAuthSignIn();
- *   await linkOAuthProvider("github", "https://myapp.com/settings");
+ *   await linkOAuthProvider({ provider: "github", redirectAfterAuth: "https://myapp.com/settings" });
  *
  * On the callback page (component mount):
  *   useEffect(() => { handleOAuthCallback(); }, []);
@@ -49,10 +49,11 @@ function useOAuthSignIn(): UseOAuthSignInReturn {
         return;
       }
 
-      if (endpoint === "link" && !accessToken) {
-        setError("Must be authenticated to link an OAuth provider.");
-        return;
-      }
+      // No `!accessToken` check here: on a cold start the token is still null
+      // while the bootstrap is in flight, and rejecting on that killed a
+      // perfectly valid link attempt. `requestOAuthAuthorizationUrl` waits for
+      // the gate and throws the same message if nobody is signed in — the catch
+      // below surfaces it identically.
 
       setIsLoading(true);
       setError(null);

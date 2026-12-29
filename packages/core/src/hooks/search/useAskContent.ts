@@ -1,15 +1,25 @@
 // Modified from the original @replyke/core source.
 // Modifications Copyright 2026 Jenova Marie — resolve the API base URL at call time
-// instead of from an eager constant.
+// instead of from an eager constant; refresh on any 401, never on a 403 (the Agora
+// server's errors always carry a `code`, so upstream's bare-401/403 test never fires).
 // Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 import { useCallback, useEffect, useRef, useState } from "react";
 import useProject from "../projects/useProject";
-import { useReplykeSelector } from "../../store/hooks";
-import { selectAccessToken } from "../../store/slices/authSlice";
+import useAuth from "../auth/useAuth";
 import { getApiBaseUrl } from "../../config/runtime";
+import { refreshAccessToken } from "../../config/refreshAccessToken";
+import { getAuthorizedToken } from "../../config/authGate";
 import { ContentSearchResult } from "./useSearchContent";
 import { SpaceReputationContextParams } from "../../interfaces/SpaceReputation";
 import { buildSpaceReputationParams } from "../../utils/spaceReputationParams";
+
+function safeParseJson(text: string): { error?: string; code?: string } | null {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
 
 export interface UseAskContentProps extends SpaceReputationContextParams {
   query: string;
@@ -73,7 +83,7 @@ function parseSseChunk(buffer: string): { events: SseEvent[]; remainder: string 
 
 export default function useAskContent(): UseAskContentReturn {
   const { projectId } = useProject();
-  const accessToken = useReplykeSelector(selectAccessToken);
+  const { accessToken, requestNewAccessToken } = useAuth();
 
   const [answer, setAnswer] = useState("");
   const [sources, setSources] = useState<ContentSearchResult[]>([]);
@@ -127,14 +137,6 @@ export default function useAskContent(): UseAskContentReturn {
         ...(limit && { limit }),
       });
 
-      const headers: Record<string, string> = {
-        "Content-Type": "application/json",
-        Accept: "text/event-stream",
-      };
-      if (accessToken) {
-        headers["Authorization"] = `Bearer ${accessToken}`;
-      }
-
       // Run async without blocking the render cycle — errors are surfaced via state
       // spaceReputation opt-in is read from the query string by the server,
       // not the request body — append it to the URL.
@@ -161,17 +163,92 @@ export default function useAskContent(): UseAskContentReturn {
       // than a buffered blob resolved only at completion. It's an unknown key to
       // standard/web `fetch`, which ignores extra RequestInit fields, so we send
       // it unconditionally instead of branching on platform.
-      const init: RequestInit & { reactNative?: { textStreaming?: boolean } } = {
-        method: "POST",
-        headers,
-        body,
-        signal: controller.signal,
-        reactNative: { textStreaming: true },
+      const doFetch = (token: string | null | undefined) => {
+        const headers: Record<string, string> = {
+          "Content-Type": "application/json",
+          Accept: "text/event-stream",
+        };
+        if (token) headers["Authorization"] = `Bearer ${token}`;
+        const init: RequestInit & { reactNative?: { textStreaming?: boolean } } = {
+          method: "POST",
+          headers,
+          body,
+          signal: controller.signal,
+          reactNative: { textStreaming: true },
+        };
+        return fetch(`${getApiBaseUrl()}/${projectId}/search/ask${queryString}`, init);
       };
 
       (async () => {
         try {
-          const response = await fetch(`${getApiBaseUrl()}/${projectId}/search/ask${queryString}`, init);
+          // Routed through the auth gate like every other token attachment, so
+          // a call made before the bootstrap settles waits rather than going
+          // out unauthenticated.
+          let response = await doFetch(await getAuthorizedToken(accessToken));
+
+          // A *bare* 401/403 (no error code) means the access token is missing
+          // or expired — the signals `requireUserAuth` emits for an absent and
+          // an unverifiable header respectively. Unlike the axios hooks, this
+          // raw-fetch stream can't lean on the interceptor, so refresh once
+          // (coalesced with it via the shared single-flight) and retry. Coded
+          // responses (project/plan-required, user/suspended, space/auth-required,
+          // …) are semantic and unrecoverable by refresh, so surface them as-is.
+          //
+          // 401 was previously treated as terminal, on the reasoning that it
+          // meant "no token at all" and so nothing to refresh. That was wrong
+          // whenever a refresh token was present but the access token was not
+          // — a failed bootstrap, or the auth gate's ready timeout — and it
+          // told a signed-in user they were signed out. It also contradicted
+          // the axios interceptor, which treats a bare 401 as refreshable.
+          const authFailureStatus = response.status;
+          if (authFailureStatus === 401 || authFailureStatus === 403) {
+            const text = await response.text().catch(() => "");
+            const parsed = safeParseJson(text);
+            // Agora: every Agora error carries a `code`, including the 401 for an
+            // expired access token — so a 401 always goes on to the refresh below,
+            // and only a 403 (an authorization denial) is surfaced as-is.
+            if (parsed?.code && authFailureStatus !== 401) {
+              setError(parsed.error ?? `Request failed (${authFailureStatus})`);
+              setLoading(false);
+              return;
+            }
+            const newToken = await refreshAccessToken(
+              requestNewAccessToken,
+            ).catch(() => undefined);
+            if (!newToken) {
+              // Nothing to refresh with. A 401 means no credentials were ever
+              // presented, so the caller is genuinely signed out; a 403 means
+              // one was presented and rejected, i.e. a session that lapsed.
+              setError(
+                authFailureStatus === 401
+                  ? "You must be signed in to use AI search."
+                  : "Your session has expired. Please sign in again.",
+              );
+              setLoading(false);
+              return;
+            }
+            response = await doFetch(newToken);
+          }
+
+          // Post-retry 401. Respect a `code` here for the same reason the
+          // pre-retry branch does: a coded 401 is the server explaining
+          // something specific, and swallowing it behind the generic
+          // signed-out message loses that. A bare 401 keeps the friendly text.
+          //
+          // Without this, 401 and 403 were asymmetric after a retry — a coded
+          // 403 falls through to the `!response.ok` handler below, which
+          // surfaces the server's message, while every 401 was flattened here.
+          if (response.status === 401) {
+            const text = await response.text().catch(() => "");
+            const parsed = safeParseJson(text);
+            setError(
+              parsed?.code
+                ? (parsed.error ?? "Request failed (401)")
+                : "You must be signed in to use AI search.",
+            );
+            setLoading(false);
+            return;
+          }
 
           if (!response.ok) {
             const text = await response.text().catch(() => "");
@@ -243,7 +320,7 @@ export default function useAskContent(): UseAskContentReturn {
         }
       })();
     },
-    [projectId, accessToken]
+    [projectId, accessToken, requestNewAccessToken]
   );
 
   return { answer, sources, streaming, loading, error, ask, reset };

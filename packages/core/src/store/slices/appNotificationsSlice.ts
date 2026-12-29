@@ -3,6 +3,7 @@
 // its selector (divergence #9).
 // Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 import { createSlice, PayloadAction } from "@reduxjs/toolkit";
+import { resetAccountScopedState } from "../actions";
 import type { UnifiedAppNotification, NotificationTemplates } from "../../interfaces/models/AppNotification";
 import type { ReplykeState } from '../replykeReducers';
 
@@ -140,6 +141,12 @@ export const appNotificationsSlice = createSlice({
     handleError: (state) => {
       state.loading = false;
     },
+  },
+  extraReducers: (builder) => {
+    // Every hand-rolled slice returns to its initial state on an account
+    // change. RTK-Query's cache is handled separately by
+    // `baseApi.util.resetApiState()`; this covers what that does not.
+    builder.addCase(resetAccountScopedState, () => initialState);
   },
 });
 

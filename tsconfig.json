@@ -11,7 +11,10 @@
     "noEmit": true
   },
   "include": [
-    "packages/*/src/**/*"
+    "packages/core/src/**/*",
+    "packages/react-js/src/**/*",
+    "packages/react-native/src/**/*",
+    "packages/expo/src/**/*"
   ],
   "exclude": [
     "node_modules",

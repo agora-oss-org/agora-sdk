@@ -4,10 +4,10 @@ import type { BaseQueryApi } from "@reduxjs/toolkit/query";
 import { dynamicBaseQuery } from "./baseApi";
 import {
   registerTokenRefresher,
-  armAuthLatch,
-  markAuthSettled,
   __resetAuthTransportForTests,
 } from "../../config/runtime";
+import { stubFetchMock } from "../../test-utils";
+import { armAuthGate, syncAuthGate, resetAuthGate } from "../../config/authGate";
 
 function makeApi(accessToken: string | null): BaseQueryApi {
   return {
@@ -31,6 +31,7 @@ const jsonResponse = (body: unknown, status: number) =>
 
 afterEach(() => {
   __resetAuthTransportForTests();
+  resetAuthGate();
   vi.unstubAllGlobals();
 });
 
@@ -40,7 +41,7 @@ describe("dynamicBaseQuery (divergence #8)", () => {
       .fn()
       .mockResolvedValueOnce(jsonResponse({ error: "unauthorized" }, 401))
       .mockResolvedValueOnce(jsonResponse({ ok: true }, 200));
-    vi.stubGlobal("fetch", fetchMock);
+    stubFetchMock(fetchMock);
     const refresher = vi.fn(async () => "fresh" as string | undefined);
     registerTokenRefresher(refresher);
 
@@ -55,7 +56,7 @@ describe("dynamicBaseQuery (divergence #8)", () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValue(jsonResponse({ error: "unauthorized" }, 401));
-    vi.stubGlobal("fetch", fetchMock);
+    stubFetchMock(fetchMock);
 
     const result = await dynamicBaseQuery("/x", makeApi(null), {});
 
@@ -67,7 +68,7 @@ describe("dynamicBaseQuery (divergence #8)", () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValue(jsonResponse({ error: "unauthorized" }, 401));
-    vi.stubGlobal("fetch", fetchMock);
+    stubFetchMock(fetchMock);
     registerTokenRefresher(async () => undefined);
 
     const result = await dynamicBaseQuery("/x", makeApi("stale"), {});
@@ -76,17 +77,20 @@ describe("dynamicBaseQuery (divergence #8)", () => {
     expect(result.error).toMatchObject({ status: 401 });
   });
 
-  it("parks on the armed boot latch until auth settles", async () => {
+  it("parks on the armed auth gate until auth settles, then sends the arrived token", async () => {
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ ok: true }, 200));
-    vi.stubGlobal("fetch", fetchMock);
-    armAuthLatch();
+    stubFetchMock(fetchMock);
+    armAuthGate();
+    syncAuthGate({ accessToken: null, initialized: false });
 
     const pending = dynamicBaseQuery("/x", makeApi(null), {});
     await new Promise((r) => setTimeout(r, 0));
     expect(fetchMock).not.toHaveBeenCalled();
 
-    markAuthSettled();
+    syncAuthGate({ accessToken: "arrived-token", initialized: true });
     const result = await pending;
     expect(result.data).toEqual({ ok: true });
+    const request = fetchMock.mock.calls[0][0] as { headers: Headers };
+    expect(request.headers.get("authorization")).toBe("Bearer arrived-token");
   });
 });

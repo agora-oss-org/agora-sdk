@@ -1,7 +1,7 @@
 // Modified from the original @replyke/core source.
 // Modifications Copyright 2026 Jenova Marie — runtime-injectable API base URL, the
 // email-link redirect origin sent with native-auth email requests, and the auth
-// transport registry (token getter / single-flight refresh / boot latch — divergence #8).
+// transport registry (token getter / token refresher — divergence #8).
 // Divergence #11: the default request timeout (setRequestTimeout / getRequestTimeout).
 // Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 //
@@ -73,10 +73,13 @@ export function getEmailRedirectTo(): string | undefined {
 }
 
 // ── Auth transport registry (divergence #8) ──────────────────────────────────
-// The Agora server requires a JWT on all content routes (no public reads). The transport
-// layer (config/axios.ts, store/api/baseApi.ts) needs the current access token and a way
+// The Agora server requires a JWT on all content routes (no public reads). The module-level
+// transport (config/axios.ts, store/api/baseApi.ts) needs the current access token and a way
 // to refresh it, but importing the store from here would be circular
 // (store → slices → config/axios → runtime), so initializeAuthThunk registers callbacks.
+//
+// The boot latch and the single-flight refresh that used to live here dissolved into
+// upstream's config/authGate.ts and config/refreshAccessToken.ts in the v7.13.5 sync.
 
 let accessTokenGetter: (() => string | null) | null = null;
 
@@ -104,67 +107,14 @@ export function hasTokenRefresher(): boolean {
   return tokenRefresher !== null;
 }
 
-// Single-flight: every 401 handler (the module interceptors in config/axios.ts,
-// useAxiosPrivate's hook-level handler, and baseApi's retry) shares ONE in-flight
-// refresh, so concurrent 401s can never race concurrent refresh-token rotations
-// (the server's reuse detection would revoke the session).
-let inflightRefresh: Promise<string | undefined> | null = null;
-
-/** Run one shared token refresh. Concurrent callers get the same promise. Resolves
- *  undefined — never rejects — when no refresher is available or the refresh fails. */
-export function refreshAccessToken(
-  refresher?: () => Promise<string | undefined>,
-): Promise<string | undefined> {
-  if (!inflightRefresh) {
-    const fn = refresher ?? tokenRefresher;
-    if (!fn) return Promise.resolve(undefined);
-    inflightRefresh = fn()
-      .catch(() => undefined)
-      .finally(() => {
-        inflightRefresh = null;
-      });
-  }
-  return inflightRefresh;
+/** The registered refresher, for passing to the shared single-flight in
+ *  config/refreshAccessToken.ts. Undefined until initializeAuthThunk registers one. */
+export function getTokenRefresher(): (() => Promise<string | undefined>) | undefined {
+  return tokenRefresher ?? undefined;
 }
 
-// ── Auth-settled boot latch (divergence #8) ──────────────────────────────────
-// Content requests fired during boot (hooks mount and fetch before initializeAuthThunk
-// has exchanged the stored refresh token) park here until auth init settles. Default is
-// OPEN so core-only usage and tests that never mount a provider are unaffected; the
-// providers arm it during render (parents render before children, so this beats any
-// child hook's first request effect), and initializeAuthThunk releases it in `finally`.
-
-let authLatch: { promise: Promise<void>; resolve: () => void } | null = null;
-let authLatchUsed = false;
-
-/** Arm the boot latch (one-shot per session). Called by the providers during render. */
-export function armAuthLatch(): void {
-  if (authLatchUsed) return;
-  authLatchUsed = true;
-  let resolve!: () => void;
-  const promise = new Promise<void>((r) => {
-    resolve = r;
-  });
-  authLatch = { promise, resolve };
-}
-
-/** Release the boot latch (success or failure). Called from initializeAuthThunk's finally. */
-export function markAuthSettled(): void {
-  authLatch?.resolve();
-  authLatch = null;
-}
-
-/** Resolves when boot auth has settled — immediately if the latch was never armed. */
-export function whenAuthSettled(): Promise<void> {
-  return authLatch ? authLatch.promise : Promise.resolve();
-}
-
-/** Test-only: clear registered callbacks, any in-flight refresh, and the latch. */
+/** Test-only: clear the registered callbacks. */
 export function __resetAuthTransportForTests(): void {
   accessTokenGetter = null;
   tokenRefresher = null;
-  inflightRefresh = null;
-  authLatch?.resolve();
-  authLatch = null;
-  authLatchUsed = false;
 }

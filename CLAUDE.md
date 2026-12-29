@@ -32,14 +32,14 @@ full detail is in [SYNCING.md](SYNCING.md); contributor-facing rules are in [CON
    `Sublay*`/`sublay*` → `Replyke*`/`replyke*` across `*.ts`/`*.tsx` and file basenames — so agora
    keeps the `Replyke*` convention. When merging upstream, let the script handle all conversions;
    don't rename imports or identifiers by hand.
-3. **Auth-flow behavior** (2 files, each carrying a `Modified from original @replyke/core` Apache-2.0
+3. **Auth-flow behavior** (4 files, each carrying a `Modified from original @replyke/core` Apache-2.0
    §4(b) header that must be preserved): `signUpWithEmailAndPassword` resolves to a `SignUpResult`
-   union (`signed_in` | `confirmation_required`) instead of `void`; sign-out always clears local
-   state even if the server revoke fails (`store/slices/authThunks.ts` + `hooks/auth/useAuth.ts`);
-   `useAxiosPrivate` refreshes on HTTP **401** (Agora returns 401 on token expiry, 403 for
-   authorization denials) — upstream keys off 403, so don't revert it on merge. (The old
-   `useAccountSync` sub-match guard dissolved in the v7.4.x sync — upstream shipped a better version;
-   see SYNCING.md "Previously diverged, now dissolved into upstream.")
+   union (`signed_in` | `confirmation_required`) instead of `void` (`store/slices/authThunks.ts` +
+   `hooks/auth/useAuth.ts`); `useAxiosPrivate` and `useAskContent` refresh on **any HTTP 401 and
+   never on a 403**. Upstream refreshes on a *bare* 401/403 (no error `code`), but every Agora
+   error carries a `code`, so upstream's test would never fire — don't take it on merge. (Sign-out
+   always clearing local state dissolved in the v7.13.5 sync, and the old `useAccountSync` guard in
+   v7.4.x — see SYNCING.md "Previously diverged, now dissolved into upstream.")
 4. **Entity `include` passthrough** (1 file, with the `Modified from the original @replyke/core source.` header):
    `core/src/hooks/entities/useEntityData.tsx` threads an optional `include` into the single-entity
    fetch hooks so `EntityProvider` can load related data (e.g. the author via `include={["user"]}`).
@@ -64,24 +64,25 @@ full detail is in [SYNCING.md](SYNCING.md); contributor-facing rules are in [CON
    entries alias their own AccountManager-injecting `ReplykeProvider` override, shadowing core's
    alias. Do **not** move this into `rename-to-agora.sh` — it's committed code (like the base-URL
    repoint), not a mechanical re-scope. See SYNCING.md #7.
-8. **JWT-required reads / transport-layer auth** (7 files, 5 already diverged): the Agora server
+8. **JWT-required reads / transport-layer auth** (4 files, all already diverged): the Agora server
    requires a JWT on **all content routes** (hard sign-in wall; upstream serves reads publicly), so
    auth lives in the shared transport rather than in hooks — ~14 read hooks use the tokenless public
    instance and would 401 even for signed-in users, and migrating them would mean 14 new diverged
-   files. `config/runtime.ts` gains a token-getter/refresher registry + a process-wide single-flight
-   refresh + a boot latch (default open); `config/axios.ts` attaches the token and retries 401s once
-   on **both** instances; `initializeAuthThunk` registers the callbacks and releases the latch in
-   `finally` (covers standard AND integration mode); both providers arm the latch during render
-   (parents render before children — never move this into an effect); `useAxiosPrivate` drops
-   `"Bearer null"` and shares the single-flight; `baseApi` parks on the latch and retries once on
-   401. `/auth/` URLs are exempt from the latch and the 401-refresh (deadlock + failed-sign-in
-   guards) but **still carry the token** — the server puts `requireAuth` on `/auth/change-password`
-   and the account-deletion routes. See SYNCING.md #8.
+   files. The boot gate and the single-flight refresh are **upstream's** since v7.13.5
+   (`config/authGate.ts`, `hooks/auth/useAuthGate.ts`, `config/refreshAccessToken.ts`) — don't
+   rebuild ours. What is left: `config/runtime.ts` holds a token-getter/refresher registry;
+   `config/axios.ts` attaches the token (through upstream's `getAuthorizedToken()`) and retries
+   401s once on **both** instances; `initializeAuthThunk` registers the callbacks (covers standard
+   AND integration mode); `baseApi` retries once on 401. `/auth/` URLs skip the gate and the
+   401-refresh (deadlock + failed-sign-in guards) but **still carry the token** — the server puts
+   `requireAuth` on `/auth/change-password` and the account-deletion routes. A request that
+   arrives with its own `Authorization` header is never retried by the transport (upstream's push
+   reconciliation sends a non-active account's token that way). See SYNCING.md #8.
 9. **Upstream bug fixes we carry** (12 upstream files + 1 new, each with the `Modified from the
    original @replyke/core source.` header): generic upstream bugs, not Agora behavior — every one is
    an upstream-PR candidate and dissolves when upstream fixes it. Comment threads: `useReplies`
    sends the entity's id (it never worked without it), keeps a stable hook count, retries a failed
-   page and adds `hasMore`/`loadMore()`; `useEntityComments` sends `include` past page 1;
+   page and adds `hasMore`/`loadMore()`; `useEntityComments` exposes `updateCommentInTree`;
    `updateComment` updates the tree and resolves to the comment; deleted replies are blanked in
    the parent's `replies` too (`helpers/markCommentAsDeletedInTree.ts`,
    `removeCommentFromTree.ts`, new `updateCommentInTree.ts`). Mentions: four `useUserMentions`
@@ -106,15 +107,19 @@ hand, preserve upstream's surrounding logic, and keep the headers.
 
 ## Development commands
 
-This is a [pnpm](https://pnpm.io) workspace monorepo (`pnpm-workspace.yaml` globs `packages/**/*`).
+This is a [pnpm](https://pnpm.io) 11 workspace monorepo (`packageManager` pins the version).
+`pnpm-workspace.yaml` lists only the four published packages: upstream's other packages (`cli`,
+`js`, `node`, `ui-core-*`) plus `docs/`, `registry/` and `playground/` sit in the tree untouched
+and are **not** installed, built, renamed or published here — see SYNCING.md "Upstream code we
+carry but do not build". Leave them byte-identical to upstream.
 
 - `pnpm install` — install
 - `pnpm run build-all` — build all four published packages in dependency order (core → react-js →
   react-native → expo); each compiles to both ESM (`dist/esm`, `tsconfig.esm.json`) and CJS
   (`dist/cjs`, `tsconfig.cjs.json`)
 - `pnpm --filter @agora-sdk/core run build` — build a single package while iterating
-- `pnpm run typecheck` — `tsc --noEmit` at the root (CI runs install → build-all → typecheck on
-  pushes/PRs to `agora`)
+- `pnpm run typecheck` — `tsc --noEmit` at the root (CI runs install → build-all → typecheck →
+  test on pushes/PRs to `agora`)
 
 `pnpm --filter @agora-sdk/core run test` runs the core vitest suite (jsdom); `pnpm run test` runs
 every package's. There is no linter wired up.
@@ -150,7 +155,7 @@ entries are renamed to the new version and a fresh empty `[Unreleased]` section 
 
 ## Architecture
 
-The repo ships **four published packages** (all currently `1.4.0`; internal refs via `workspace:*`):
+The repo ships **four published packages** (all currently `2.0.0`; internal refs via `workspace:*`):
 
 | Package | Role |
 |---|---|
@@ -159,8 +164,8 @@ The repo ships **four published packages** (all currently `1.4.0`; internal refs
 | `@agora-sdk/react-native` | Bare RN: re-exports core + Keychain token management |
 | `@agora-sdk/expo` | Expo: re-exports core + SecureStore token management |
 
-> `packages/ui/{react-js,react-native}` exist as upstream leftovers but are **not built or
-> published** — the fork ships only the headless API/hooks layer, no UI components.
+> Upstream's `packages/cli`, `js`, `node` and `ui-core-react-{js,native}` are in the tree but are
+> **not built or published** — the fork ships only the headless React API/hooks layer.
 
 ### The model: providers + hooks
 
@@ -181,7 +186,8 @@ hooks pattern over the REST API.
 (`setApiBaseUrl()` / `getApiBaseUrl()` / `getSocketUrl()`), set synchronously by the provider on
 render before any request fires. `config/axios.ts` stamps `baseURL` via a request interceptor;
 `store/api/baseApi.ts` uses a dynamic `fetchBaseQuery`; the chat socket, OAuth hook, and
-`useAskContent` all resolve the URL at call time. Never reintroduce an eager `BASE_URL` constant.
+`useAskContent` all resolve the URL at call time. Never reintroduce an eager `BASE_URL` constant
+(upstream's `config/axios.ts` exports one; ours deliberately does not).
 
 ## Related repos
 

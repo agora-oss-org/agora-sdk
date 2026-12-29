@@ -1,10 +1,9 @@
 // Modified from the original @replyke/core source.
-// Modifications Copyright 2026 Jenova Marie — sign-out now always clears local auth
-// state even if the server revoke fails, signUpWithEmailAndPassword returns a
+// Modifications Copyright 2026 Jenova Marie — signUpWithEmailAndPassword returns a
 // SignUpResult instead of void to surface the email-confirmation flow, sign-up
 // sends `emailRedirectTo` so confirmation links return to the originating front-end,
 // and initializeAuthThunk wires the auth transport (divergence #8): it registers the
-// access-token getter + shared refresher and releases the boot latch in `finally`.
+// access-token getter + refresher the module-level transport uses.
 // Divergence #10: verifyExternalUserThunk reports how an external sign-in went.
 // Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 import { createAsyncThunk } from "@reduxjs/toolkit";
@@ -13,10 +12,15 @@ import {
   getEmailRedirectTo,
   registerAccessTokenGetter,
   registerTokenRefresher,
-  markAuthSettled,
 } from "../../config/runtime";
+import { getAuthorizedTokenForAccount } from "../../config/authGate";
 
 import { handleError } from "../../utils/handleError";
+import {
+  isUnbindFailure,
+  warnPushUnbindSkipped,
+} from "../../utils/unbindFailure";
+import { isCredentialRejection } from "../../utils/credentialRejection";
 import type { RootState } from "../index";
 import {
   setExternalAuth,
@@ -30,8 +34,63 @@ import {
   setUser as setUserInUserSlice,
   clearUser as clearUserInUserSlice,
 } from "./userSlice";
-import { removeAccount, clearAllAccounts } from "./accountsSlice";
+import {
+  removeAccount,
+  clearAllAccounts,
+  setActiveAccount,
+  setAccountNeedsReauth,
+  setSignedOut,
+  setAccountLimitReached,
+  wouldExceedAccountLimit,
+  MAX_ACCOUNTS,
+} from "./accountsSlice";
 import { baseApi } from "../api/baseApi";
+import { resetAccountScopedState } from "../actions";
+import { readJwtSub } from "../../utils/jwt";
+import type { PushDeviceIdentifier } from "../../interfaces/PushTokenAdapter";
+
+// Account-management endpoints (change/set password, confirm account deletion)
+// run behind requireUserAuth on the server. The shared default axios instance
+// carries no token — only axiosPrivate (via useAxiosPrivate) and the RTK baseApi
+// attach the bearer — so these thunk-driven calls must attach it explicitly.
+//
+// The token comes from the auth gate rather than from the Redux value the thunk
+// read, which buys these calls the two guarantees every gated caller already
+// has (see config/authGate.ts):
+//
+//   - COLD START. The gate holds the request until the auth bootstrap settles.
+//     Without it a screen mounted before the bootstrap resolved posts with no
+//     Authorization header at all and takes a bare 401 — reachable today via a
+//     deletion-code deep link that cold-boots the app onto the confirm screen.
+//   - IDLE EXPIRY. Access tokens live 30 minutes; the gate rotates one at or
+//     near `exp` before it goes out. Without it a settings screen opened after
+//     an idle stretch posts an expired token and takes a bare 403.
+//
+// What these calls still lack is the reactive 401/403 refresh-and-retry, which
+// lives on axiosPrivate's response interceptor. A token the gate could not
+// rotate pre-emptively — clock skew latches `clockUnreliable`, a prior rotation
+// latched `rotationFailedFor`, or the server revoked it — still fails hard here
+// with no second attempt. Closing that gap means registering those interceptors
+// at the provider level so a thunk can post through axiosPrivate safely.
+//
+// Two things follow from resolving the token here rather than reading it:
+//
+//   - Callers must await this BEFORE deciding whether anyone is signed in. On a
+//     cold start `auth.user` is still null while the bootstrap is in flight, so
+//     checking first rejects a request about to become perfectly valid.
+//   - The `ForAccount` variant, because these are WRITES. A request parked at
+//     the gate across an account switch would otherwise resume and set a
+//     password on an account the caller never chose.
+type AuthorizedConfig =
+  | { headers: { Authorization: string } }
+  | undefined;
+
+const withAuth = async (
+  accessToken: string | null
+): Promise<AuthorizedConfig> => {
+  const token = await getAuthorizedTokenForAccount(accessToken);
+  return token ? { headers: { Authorization: `Bearer ${token}` } } : undefined;
+};
 
 // Auth service functions - calling existing API patterns directly
 const authService = {
@@ -129,9 +188,29 @@ const authService = {
     return response.data;
   },
 
-  async signOut(projectId: string, refreshToken: string | null) {
-    const payload = refreshToken ? { refreshToken } : {};
-    await axios.post(`/${projectId}/auth/sign-out`, payload);
+  // `pushDevice` is OPTIONAL and nested under its own key, mirroring the
+  // server schema exactly. When present (and the project has the `push`
+  // bundle) the server deletes that user's push binding in the SAME
+  // transaction as the token-family destroy: signing out unbinds push, or
+  // nothing happens at all and the call fails so the caller can retry.
+  // Omitting it produces a request byte-identical to the pre-existing one.
+  async signOut(
+    projectId: string,
+    refreshToken: string | null,
+    pushDevice?: PushDeviceIdentifier | null
+  ) {
+    const payload: Record<string, unknown> = refreshToken
+      ? { refreshToken }
+      : {};
+    if (pushDevice) payload.pushDevice = pushDevice;
+    // The body is returned rather than discarded because a 2xx sign-out is not
+    // always a completed unbind: the server reports a skipped one in the body
+    // (`utils/unbindFailure.ts`), and there is no other channel for it.
+    const response = await axios.post(
+      `/${projectId}/auth/sign-out`,
+      payload
+    );
+    return response.data;
   },
 
   async requestNewAccessToken(projectId: string, refreshToken: string | null) {
@@ -155,15 +234,197 @@ const authService = {
 
   async changePassword(
     projectId: string,
-    data: { password: string; newPassword: string }
+    data: {
+      password: string;
+      newPassword: string;
+      /**
+       * OPTIONAL. The physical device making this call, so the server keeps
+       * ITS push binding while clearing every other one the user holds.
+       *
+       * Deliberately NOT derived from the session. A password change ends every
+       * other session for the user, and the server identifies the caller's
+       * session from a claim on the access token this request already carries —
+       * so nothing about the SESSION has to be sent. A push binding, though,
+       * records nothing about which login created it, so a session identity can
+       * never stand in for a device identity: sparing this handset's
+       * notifications requires naming the handset.
+       *
+       * Omitting it is not an error — every binding goes, this device included,
+       * and it re-binds on the next cold start, account switch or `register()`.
+       */
+      pushDevice?: PushDeviceIdentifier;
+    },
+    authorization: AuthorizedConfig
   ) {
-    await axios.post(`/${projectId}/auth/change-password`, data);
+    await axios.post(`/${projectId}/auth/change-password`, data, authorization);
   },
 
-  async confirmAccountDeletion(projectId: string, code: string) {
-    await axios.post(`/${projectId}/auth/confirm-account-deletion`, { code });
+  async setPassword(
+    projectId: string,
+    data: { newPassword: string },
+    authorization: AuthorizedConfig
+  ) {
+    await axios.post(`/${projectId}/auth/set-password`, data, authorization);
+  },
+
+  async confirmAccountDeletion(
+    projectId: string,
+    code: string,
+    authorization: AuthorizedConfig
+  ) {
+    await axios.post(
+      `/${projectId}/auth/confirm-account-deletion`,
+      { code },
+      authorization
+    );
   },
 };
+
+// ── The account cap: two gates ───────────────────────────────────────────────
+//
+// Reaching `MAX_ACCOUNTS` used to produce a corrupted map rather than an error:
+// `upsertAccount` silently refused the entry and `useAccountSync` activated the
+// id anyway, leaving `activeAccountId` naming an account that is not in
+// `accounts` — persisted, and restored on the next launch.
+//
+// GATE 1 — pre-flight, before any network call, **sign-up only.** A sign-up
+// creates a person who by definition is not in the map, so a full map rejects
+// unconditionally, with certainty and no round trip.
+//
+// **Email sign-in deliberately gets no pre-flight.** A Gate-1 rejection is
+// terminal: it happens before the network, so identity is never resolved and
+// Gate 2 never runs to correct it. Matching the typed email against stored
+// summaries would lock a legitimate user out of their own account whenever the
+// stored email is stale, absent (accounts admitted through `verifyExternalUser`
+// carry a null email), or cased differently from what they typed — the server
+// canonicalizes, the client would compare raw input. OAuth and
+// `verifyExternalUser` have no pre-flight either: identity exists only after
+// the provider or the server resolves it.
+//
+// GATE 2 — post-authentication, authoritative, on ALL FOUR entry points:
+// `signUpWithEmailAndPasswordThunk`, `signInWithEmailAndPasswordThunk`,
+// `verifyExternalUserThunk`, and the OAuth path (`completeOAuthSignInThunk`,
+// dispatched by `oauthCore`'s `handleOAuthRedirect`, which never goes through
+// the sign-in thunks). Once the real `user.id` is known: if it is new and the
+// map is full, sign the just-minted session out server-side, restore what can
+// be restored, set the flag, and reject.
+//
+// The three thunk entry points run Gate 2 **before** their `setTokens`/`setUser`
+// rather than unwinding them afterwards, which is why they need no local
+// teardown: the previous account's session is never touched. The OAuth path
+// cannot — `handleOAuthRedirect` writes the tokens synchronously, before any
+// identity exists — so it is the one path that unwinds, and its unwind tears
+// the SESSION down without ever writing `activeAccountId` (see
+// `unwindLocalSession` below).
+
+/**
+ * The dispatch shape the cap helper needs.
+ *
+ * Deliberately structural rather than `AppDispatch`: `createAsyncThunk` hands
+ * its body a `ThunkDispatch` parameterised on `unknown` state, which is not
+ * assignable to the store's own dispatch type.
+ */
+type CapGateDispatch = (action: any) => any;
+
+// Names the real cause. The map holds REMEMBERED CREDENTIALS — one active
+// session at a time, never five concurrent ones — so "already signed in to five
+// accounts" describes a state the SDK cannot be in and sends an integrator
+// looking for five live sessions. What actually fills the map is an app that
+// signs users in without ever calling `signOut()` when one leaves, and the only
+// thing that frees a slot is removing an entry.
+export const ACCOUNT_LIMIT_MESSAGE = `This device already remembers ${MAX_ACCOUNTS} accounts, the maximum, so another cannot be added. Remembered accounts persist until they are signed out, so sign out of one to free a slot — call signOut() (or removeAccount()) when a user leaves.`;
+
+/**
+ * Turns a session that cannot be admitted into a clean refusal.
+ *
+ * Three obligations, in this order:
+ *
+ *  1. **Sign the just-minted session out server-side.** Gate 2 runs after
+ *     authentication, so a real token family exists on the server for an
+ *     account this device is about to forget. Without this call it would sit
+ *     there until expiry with nothing able to reach it — `refreshToken` must
+ *     therefore be the credential CAPTURED BEFORE anything overwrote it (the
+ *     value straight off the auth response on the thunk paths; the rotated
+ *     successor read out of state on the OAuth path, since the redirect's
+ *     original was already spent by the refresh).
+ *
+ *     No `pushDevice` is sent. The device identifier would ask the server to
+ *     unbind push in the same transaction, and per the atomicity rule a failed
+ *     unbind fails the whole request — which would leave the very session this
+ *     call exists to destroy alive. An account that was never admitted has no
+ *     binding this SDK created on this device anyway.
+ *
+ *  2. **Unwind local session state, but only where the caller already wrote
+ *     it.** The session is not re-established (the same honesty as the
+ *     transition core's rollback — by this point the previous account's access
+ *     token is gone and recovering it would mean spending its refresh token on
+ *     another call that can fail in turn).
+ *
+ *     **`activeAccountId` is deliberately NOT written here.** A refusal never
+ *     reaches the step that activates an account (`useAccountSync` Phase B
+ *     refuses to activate an id the map did not admit), so whatever selection
+ *     the map already holds is still the correct one and the only safe move is
+ *     to leave it alone. This used to dispatch
+ *     `setActiveAccount(previousActiveAccountId ?? null)` with a value the
+ *     OAuth thunk had captured synchronously before its first `await` — on web,
+ *     OAuth completion is a full page reload, so that read happens in the same
+ *     mount flush as Phase A's hydration and is deterministically `null`, while
+ *     the hydration lands the CORRECT id during the refresh round trip. The
+ *     "restore" therefore overwrote a correct value with `null` (without
+ *     `signedOut`), and the next launch's first-account fallback stranded the
+ *     user on their oldest remembered account. Same failure and same fix as the
+ *     `addAccount()` abandonment path, which stopped writing selection for
+ *     exactly this reason.
+ *
+ *  3. **Set the limit flag**, which is the ONLY channel the OAuth paths have:
+ *     `handleOAuthRedirect` is synchronous and shared by web and Expo, so
+ *     neither can reject its caller.
+ */
+async function refuseAtAccountLimit({
+  dispatch,
+  projectId,
+  refreshToken,
+  unwindLocalSession = false,
+}: {
+  dispatch: CapGateDispatch;
+  projectId: string;
+  /** The credential of the session being refused, captured before any rewrite. */
+  refreshToken: string | null | undefined;
+  /** True only for callers that already wrote tokens/user into Redux. */
+  unwindLocalSession?: boolean;
+}): Promise<void> {
+  if (refreshToken) {
+    try {
+      await authService.signOut(projectId, refreshToken);
+    } catch (error) {
+      // Logged, not rethrown: the caller's error is the account limit, and a
+      // failed cleanup must not replace it with a confusing transport error.
+      // Nothing is leaked to the user either way — the credential is discarded
+      // here and never persisted, so the stranded family is unreachable rather
+      // than usable.
+      handleError(
+        error,
+        "Failed to sign out the session refused at the account limit:"
+      );
+    }
+  }
+
+  if (unwindLocalSession) {
+    dispatch(resetAuth());
+    dispatch(clearUserInUserSlice());
+    dispatch(baseApi.util.resetApiState());
+    dispatch(resetAccountScopedState());
+    // NOTHING touches `activeAccountId` — see obligation 2 above. The session
+    // is torn down; the selection is left exactly as the map has it, which is
+    // the value Phase A hydrated (or `null` if the attempt came from
+    // `addAccount()`, where there was no selection to begin with). `signedOut`
+    // is likewise left alone: the user did not sign out, they failed to ADD an
+    // account, so the next launch should behave exactly as it would have before
+    // the attempt rather than parking them at the picker.
+  }
+
+  dispatch(setAccountLimitReached(true));
+}
 
 // Async Thunks
 
@@ -187,10 +448,19 @@ export const signUpWithEmailAndPasswordThunk = createAsyncThunk(
       bannerFile?: File | Blob;
       bannerOptions?: any;
     },
-    { dispatch, rejectWithValue }
+    { dispatch, getState, rejectWithValue }
   ) => {
     try {
       dispatch(setAuthenticating(true));
+
+      // GATE 1 — pre-flight, sign-up only. No network call is made at all: a
+      // sign-up admits a new person by definition, so a full map is a certain
+      // refusal with no false-rejection risk.
+      const accountsBefore = (getState() as RootState).replyke.accounts.accounts;
+      if (wouldExceedAccountLimit(accountsBefore)) {
+        dispatch(setAccountLimitReached(true));
+        return rejectWithValue(ACCOUNT_LIMIT_MESSAGE);
+      }
 
       const result = await authService.signUpWithEmailAndPassword(
         data.projectId,
@@ -202,6 +472,25 @@ export const signUpWithEmailAndPasswordThunk = createAsyncThunk(
       // back so the UI can show a "check your email" state.
       if (result?.status === "confirmation_required") {
         return { status: "confirmation_required", email: result.email } as const;
+      }
+
+      // GATE 2 — authoritative, and still needed after Gate 1: the map can fill
+      // while the request is in flight (another tab, a concurrent sign-in).
+      // Runs BEFORE the dispatches below, so there is nothing to unwind and the
+      // account that was active — if any — keeps its session.
+      if (
+        wouldExceedAccountLimit(
+          (getState() as RootState).replyke.accounts.accounts,
+          result?.user?.id
+        )
+      ) {
+        await refuseAtAccountLimit({
+          dispatch,
+          projectId: data.projectId,
+          // Captured straight off the response, before anything can overwrite it.
+          refreshToken: result?.refreshToken,
+        });
+        return rejectWithValue(ACCOUNT_LIMIT_MESSAGE);
       }
 
       // Auto-confirm path: a full session came back, so the user is signed in immediately.
@@ -230,15 +519,36 @@ export const signInWithEmailAndPasswordThunk = createAsyncThunk(
   "auth/signInWithEmailAndPassword",
   async (
     data: { projectId: string; email: string; password: string },
-    { dispatch, rejectWithValue }
+    { dispatch, getState, rejectWithValue }
   ) => {
     try {
       dispatch(setAuthenticating(true));
 
+      // NO Gate 1 here — see the two-gate note above. Signing back in to an
+      // account this device already stores must work at the cap, and only the
+      // server can say which account the credentials belong to.
       const result = await authService.signInWithEmailAndPassword(
         data.projectId,
         data
       );
+
+      // GATE 2 — keyed on the resolved id, so an already-stored account (one
+      // with a stale, absent or differently-cased stored email included) passes
+      // straight through. Runs BEFORE the dispatches below: nothing to unwind,
+      // and the currently active account keeps its session.
+      if (
+        wouldExceedAccountLimit(
+          (getState() as RootState).replyke.accounts.accounts,
+          result?.user?.id
+        )
+      ) {
+        await refuseAtAccountLimit({
+          dispatch,
+          projectId: data.projectId,
+          refreshToken: result?.refreshToken,
+        });
+        return rejectWithValue(ACCOUNT_LIMIT_MESSAGE);
+      }
 
       // Update auth state
       dispatch(
@@ -271,7 +581,10 @@ export const signOutThunk = createAsyncThunk(
     const state = getState() as RootState;
     const refreshToken = state.replyke.auth.refreshToken;
     const activeAccountId = state.replyke.accounts.activeAccountId;
-    const accounts = state.replyke.accounts.accounts;
+    // Read synchronously from the slice — this is the reason the device
+    // identifier has a Redux home rather than living only in storage: none of
+    // the sign-out callers can reach `AccountStorage`.
+    const pushDevice = state.replyke.accounts.deviceIdentifier;
 
     if (!refreshToken) {
       throw new Error("No refresh token");
@@ -280,52 +593,56 @@ export const signOutThunk = createAsyncThunk(
     try {
       dispatch(setAuthenticating(true));
 
-      // Best-effort server-side revoke. Signing out must always succeed locally: if the access
-      // token has expired and can't be refreshed (e.g. a stale refresh token), the server's
-      // requireAuth-gated /auth/sign-out returns 401 — but that must not strand the user signed in.
-      // So we swallow the error here and always proceed to clear local state below.
+      // ── The strictness is SCOPED TO UNBIND FAILURES. ─────────────────────
+      //
+      // Rethrowing here means NOTHING below runs: the account keeps its entry
+      // and its credential so the user can retry. That is the client half of
+      // the atomicity guarantee — without it the server can honestly refuse
+      // the unbind and the SDK deletes the credential anyway, leaving the user
+      // receiving notifications from an account they can no longer reach.
+      //
+      // But it applies ONLY to the server's own statement that it attempted an
+      // unbind and committed nothing (`isUnbindFailure`). This path used to
+      // reject on every failure, which made the primary sign-out API — the one
+      // `useAuth().signOut()` calls — unusable offline: a user with no
+      // connection could not sign out of their own device. Everything else
+      // (no response at all, a pre-controller gate, the generic server error)
+      // proceeds with the local teardown, matching the other two sign-out
+      // paths and the server's rule that a user can ALWAYS sign out.
       try {
-        await authService.signOut(data.projectId, refreshToken);
-      } catch (error) {
-        handleError(error, "Server sign-out failed; clearing local session anyway:");
+        // Succeeded — but a 2xx does not promise the unbind happened. When the
+        // server could not determine whether a binding exists it signs the
+        // user out anyway and says so in the body; blocking there is what made
+        // a Redis blip stop someone leaving their own account.
+        warnPushUnbindSkipped(
+          await authService.signOut(data.projectId, refreshToken, pushDevice)
+        );
+      } catch (signOutError) {
+        if (isUnbindFailure(signOutError)) throw signOutError;
+        handleError(
+          signOutError,
+          "Server sign-out failed; signing out locally anyway:"
+        );
       }
 
-      // Remove current account from the multi-account map
+      // Remove current account from the multi-account map. The reducer leaves
+      // NO account active — see below.
       if (activeAccountId) {
         dispatch(removeAccount(activeAccountId));
       }
 
-      // Check for remaining accounts
-      const remainingIds = Object.keys(accounts).filter(
-        (id) => id !== activeAccountId
-      );
-
-      if (remainingIds.length > 0) {
-        // Switch to the first remaining account
-        const nextId = remainingIds[0];
-        const nextAccount = accounts[nextId];
-
-        dispatch(resetAuth());
-        dispatch(clearUserInUserSlice());
-        dispatch(baseApi.util.resetApiState());
-        dispatch(
-          setTokens({
-            accessToken: null,
-            refreshToken: nextAccount.refreshToken,
-          })
-        );
-        dispatch(setInitialized(false));
-
-        await dispatch(
-          requestNewAccessTokenThunk({ projectId: data.projectId })
-        );
-        dispatch(setInitialized(true));
-      } else {
-        // No remaining accounts — standard sign-out
-        dispatch(resetAuth());
-        dispatch(clearUserInUserSlice());
-        dispatch(baseApi.util.resetApiState());
-      }
+      // Signing out ends the session. It does NOT sign you into whichever
+      // account happens to be left: picking the next identity is the app's
+      // decision. (This used to activate `remaining[0]` — insertion order, so
+      // the oldest account ever added — and refresh into it.)
+      dispatch(resetAuth());
+      dispatch(clearUserInUserSlice());
+      dispatch(baseApi.util.resetApiState());
+      dispatch(resetAccountScopedState());
+      // Belt and braces: `removeAccount` already sets this when the removed
+      // account was the active one, but a sign-out with no active account in
+      // the map still has to read as deliberate on the next launch.
+      dispatch(setSignedOut(true));
 
       return;
     } catch (error) {
@@ -347,53 +664,31 @@ export const confirmAccountDeletionThunk = createAsyncThunk(
   ) => {
     const state = getState() as RootState;
     const activeAccountId = state.replyke.accounts.activeAccountId;
-    const accounts = state.replyke.accounts.accounts;
 
     try {
       dispatch(setAuthenticating(true));
 
       // Permanently delete the account on the server (verifies the emailed
       // code). The user's tokens are destroyed as part of the cascade.
-      await authService.confirmAccountDeletion(data.projectId, data.code);
+      await authService.confirmAccountDeletion(
+        data.projectId,
+        data.code,
+        await withAuth(state.replyke.auth.accessToken)
+      );
 
       // Tear down the local session exactly like sign-out: drop the deleted
-      // account from the multi-account map, then either switch to a remaining
-      // account or fully reset. No server sign-out call — the session is
-      // already gone.
+      // account from the multi-account map and land signed-out. No server
+      // sign-out call — the session is already gone. No successor account is
+      // activated (see `signOutThunk`).
       if (activeAccountId) {
         dispatch(removeAccount(activeAccountId));
       }
 
-      const remainingIds = Object.keys(accounts).filter(
-        (id) => id !== activeAccountId
-      );
-
-      if (remainingIds.length > 0) {
-        // Switch to the first remaining account
-        const nextId = remainingIds[0];
-        const nextAccount = accounts[nextId];
-
-        dispatch(resetAuth());
-        dispatch(clearUserInUserSlice());
-        dispatch(baseApi.util.resetApiState());
-        dispatch(
-          setTokens({
-            accessToken: null,
-            refreshToken: nextAccount.refreshToken,
-          })
-        );
-        dispatch(setInitialized(false));
-
-        await dispatch(
-          requestNewAccessTokenThunk({ projectId: data.projectId })
-        );
-        dispatch(setInitialized(true));
-      } else {
-        // No remaining accounts — standard teardown
-        dispatch(resetAuth());
-        dispatch(clearUserInUserSlice());
-        dispatch(baseApi.util.resetApiState());
-      }
+      dispatch(resetAuth());
+      dispatch(clearUserInUserSlice());
+      dispatch(baseApi.util.resetApiState());
+      dispatch(resetAccountScopedState());
+      dispatch(setSignedOut(true));
 
       return;
     } catch (error) {
@@ -407,7 +702,35 @@ export const confirmAccountDeletionThunk = createAsyncThunk(
   }
 );
 
-export const requestNewAccessTokenThunk = createAsyncThunk(
+/**
+ * Why a stored credential could not be exchanged for a live session.
+ *
+ * Carried as the rejected action's `meta` rather than folded into the payload,
+ * which stays the plain string every existing consumer reads
+ * (`useAuth().requestNewAccessToken`, `useAuthGate`, `initializeAuthThunk` and
+ * any integrator branching on `rejected.match(...)`).
+ *
+ * ONE bit, and it is the one the launch path turns on: did the SERVER refuse
+ * this credential, or did the request never reach it? Without it the init catch
+ * fires on any error at all, so a single offline launch tore the session down
+ * and persisted a deliberate sign-out — which contradicts the transition core's
+ * own stated rule that a transport failure is not a dead account.
+ */
+export interface RefreshRejectionMeta {
+  /**
+   * True when the server refused the credential (401/403 — expired, revoked,
+   * reuse-detected, invalidated by a password change or a remote sign-out-all),
+   * and when there was no credential to present at all. False for a transport
+   * failure, which says nothing about whether the account is alive.
+   */
+  credentialRejected: boolean;
+}
+
+export const requestNewAccessTokenThunk = createAsyncThunk<
+  string,
+  { projectId: string },
+  { rejectValue: string; rejectedMeta: RefreshRejectionMeta }
+>(
   "auth/requestNewAccessToken",
   async (
     data: { projectId: string },
@@ -417,7 +740,25 @@ export const requestNewAccessTokenThunk = createAsyncThunk(
     const refreshToken = state.replyke.auth.refreshToken;
 
     if (!refreshToken) {
-      return;
+      // REJECT rather than fulfil-with-undefined.
+      //
+      // This early return used to *fulfil*, which made every caller that
+      // guarded on `fulfilled.match(result)` treat "there is no credential to
+      // refresh with" as a successful refresh. An account entry with an empty
+      // or missing refresh token therefore switched cleanly into a session
+      // that did not exist. Rejecting here is what lets the unwrap guards
+      // downstream be trustworthy.
+      //
+      // Public breaking change: `requestNewAccessTokenThunk` is exported, and
+      // an integrator branching on `fulfilled.match` for the no-token case
+      // sees the opposite branch now.
+      // `credentialRejected`, because it is a statement about the CREDENTIAL and
+      // not about the network: an entry carrying no usable refresh token is
+      // exactly an entry that needs a re-authentication, which is the same
+      // reading `activateStoredAccount` gives the identical case.
+      return rejectWithValue("No refresh token available", {
+        credentialRejected: true,
+      });
     }
 
     try {
@@ -438,7 +779,8 @@ export const requestNewAccessTokenThunk = createAsyncThunk(
     } catch (error) {
       handleError(error, "Request new access token error:");
       return rejectWithValue(
-        error instanceof Error ? error.message : "Unknown error"
+        error instanceof Error ? error.message : "Unknown error",
+        { credentialRejected: isCredentialRejection(error) }
       );
     }
   }
@@ -448,7 +790,7 @@ export const verifyExternalUserThunk = createAsyncThunk(
   "auth/verifyExternalUser",
   async (
     data: { projectId: string; userJwt: string },
-    { dispatch, rejectWithValue }
+    { dispatch, getState, rejectWithValue }
   ) => {
     dispatch(setExternalAuth({ status: "verifying" }));
     try {
@@ -456,6 +798,27 @@ export const verifyExternalUserThunk = createAsyncThunk(
         data.projectId,
         data.userJwt
       );
+
+      // GATE 2. No pre-flight is possible: the identity inside the signed token
+      // is the server's to resolve, not the client's. Runs before the state
+      // writes below, so a refusal leaves whatever session was live untouched.
+      //
+      // `initializeAuthThunk` calls this thunk on every launch in integration
+      // mode and must not swallow this particular rejection — see the cap-limit
+      // branch there.
+      if (
+        wouldExceedAccountLimit(
+          (getState() as RootState).replyke.accounts.accounts,
+          result?.user?.id
+        )
+      ) {
+        await refuseAtAccountLimit({
+          dispatch,
+          projectId: data.projectId,
+          refreshToken: result?.refreshToken,
+        });
+        return rejectWithValue(ACCOUNT_LIMIT_MESSAGE);
+      }
 
       // Update auth state
       dispatch(
@@ -496,6 +859,66 @@ export const verifyExternalUserThunk = createAsyncThunk(
   }
 );
 
+/**
+ * The OAuth tail: fetch the profile for the tokens the redirect carried, then
+ * apply Gate 2 to the identity that comes back.
+ *
+ * **The fourth entry point, and the one most easily missed.** OAuth never goes
+ * through the sign-in thunks: `oauthCore`'s `handleOAuthRedirect` drives
+ * `setTokens` → `setInitialized` → the refresh itself. A cap guard placed only
+ * on the sign-in thunks would leave the single path that also has no pre-flight
+ * completely uncovered, which is the exact shape that corrupted the map.
+ *
+ * **It does not reject its caller, by design.** `handleOAuthRedirect` is
+ * synchronous, shared by `@replyke/react-js` and `@replyke/expo`, and returns
+ * `{ success: true }` before any identity exists; on web the flow is a full-page
+ * navigation, so the promise from `initiateOAuth` belongs to a document that no
+ * longer exists by the time the callback runs. Making either platform reject
+ * would mean making that exported function async and changing the Expo hook's
+ * error convention from state to throw. Decided: don't. **Both OAuth paths
+ * surface the cap through `accountLimitReached`** — that is why the flag exists
+ * alongside the thrown errors, and the asymmetry is documented.
+ *
+ * This is also the one Gate-2 site that must UNWIND rather than run first: the
+ * tokens were written before the identity was knowable.
+ */
+export const completeOAuthSignInThunk = createAsyncThunk(
+  "auth/completeOAuthSignIn",
+  async (data: { projectId: string }, { dispatch, getState }) => {
+    const result = await dispatch(
+      requestNewAccessTokenThunk({ projectId: data.projectId })
+    );
+
+    // A failed refresh is already handled (and logged) by that thunk; there is
+    // no identity to gate on, and nothing was admitted.
+    if (
+      !requestNewAccessTokenThunk.fulfilled.match(result) ||
+      !result.payload
+    ) {
+      return;
+    }
+
+    const state = getState() as RootState;
+    // The refresh ROTATED: the credential in state now is the live one, and the
+    // token the redirect carried is already spent. This is the value that must
+    // be captured before the unwind below clears it.
+    const mintedRefreshToken = state.replyke.auth.refreshToken;
+    // The profile fetch populates `user`; the refresh token's `sub` is the same
+    // id, and covers a response that carried tokens but no user object.
+    const userId = state.replyke.auth.user?.id ?? readJwtSub(mintedRefreshToken);
+
+    if (!userId) return;
+    if (!wouldExceedAccountLimit(state.replyke.accounts.accounts, userId)) return;
+
+    await refuseAtAccountLimit({
+      dispatch,
+      projectId: data.projectId,
+      refreshToken: mintedRefreshToken,
+      unwindLocalSession: true,
+    });
+  }
+);
+
 export const changePasswordThunk = createAsyncThunk(
   "auth/changePassword",
   async (
@@ -504,18 +927,95 @@ export const changePasswordThunk = createAsyncThunk(
   ) => {
     const state = getState() as RootState;
 
-    if (!state.replyke.auth.user) {
-      throw new Error("No user is authenticated");
-    }
-
     try {
       dispatch(setAuthenticating(true));
 
-      await authService.changePassword(data.projectId, data);
+      // Gate first, signed-in check second — see `withAuth`. Rejected via
+      // `rejectWithValue` rather than a bare throw so the message survives as
+      // `action.payload`, which is what `useAuth` rethrows to the caller.
+      const authorization = await withAuth(state.replyke.auth.accessToken);
+
+      // Re-read: the bootstrap we just waited on is what populates `user`.
+      const settled = (getState() as RootState).replyke.auth;
+      if (!settled.user) {
+        return rejectWithValue("No user is authenticated");
+      }
+
+      // ── NAME THIS DEVICE. NOT THIS SESSION. ──────────────────────────────
+      //
+      // A password change ends every OTHER session for the user — the point of
+      // reaching for "change my password" when you suspect a compromise — and
+      // clears every push binding the user holds, so an intruder's device stops
+      // receiving notification content.
+      //
+      // THE SESSION half needs nothing from us any more. This used to send the
+      // stored refresh token so the server could tell which session was asking;
+      // the session id is now a claim on the access token the request is
+      // already authenticated with, so putting a 30-day credential on the wire
+      // bought nothing. (The server still accepts the old field during the
+      // transition — this is what lets that fallback be deleted.)
+      //
+      // THE DEVICE half cannot be derived the same way, and that asymmetry is
+      // the whole reason this field exists: a push binding records nothing
+      // about which login created it, so a session identity can never stand in
+      // for a device identity. Without naming the handset, the change silences
+      // notifications on the very device the user is standing in — nothing
+      // re-binds from a live session, so it stays quiet until a cold start, an
+      // account switch or a token rotation. That is precisely the outcome this
+      // was meant to prevent.
+      //
+      // Read synchronously from the accounts slice, like the sign-out paths —
+      // it is device state, and `AccountStorage` is not reachable from here.
+      // Absent is not an error: every binding goes, this device included, and
+      // it re-binds on next open.
+      const pushDevice = (getState() as RootState).replyke.accounts
+        .deviceIdentifier;
+
+      await authService.changePassword(
+        data.projectId,
+        {
+          password: data.password,
+          newPassword: data.newPassword,
+          ...(pushDevice ? { pushDevice } : {}),
+        },
+        authorization
+      );
 
       return;
     } catch (error) {
       handleError(error, "Failed to change password:");
+      return rejectWithValue(
+        error instanceof Error ? error.message : "Unknown error"
+      );
+    } finally {
+      dispatch(setAuthenticating(false));
+    }
+  }
+);
+
+export const setPasswordThunk = createAsyncThunk(
+  "auth/setPassword",
+  async (
+    data: { projectId: string; newPassword: string },
+    { dispatch, getState, rejectWithValue }
+  ) => {
+    const state = getState() as RootState;
+
+    try {
+      dispatch(setAuthenticating(true));
+
+      // Same ordering as changePasswordThunk above.
+      const authorization = await withAuth(state.replyke.auth.accessToken);
+
+      if (!(getState() as RootState).replyke.auth.user) {
+        return rejectWithValue("No user is authenticated");
+      }
+
+      await authService.setPassword(data.projectId, data, authorization);
+
+      return;
+    } catch (error) {
+      handleError(error, "Failed to set password:");
       return rejectWithValue(
         error instanceof Error ? error.message : "Unknown error"
       );
@@ -533,27 +1033,84 @@ export const signOutAllThunk = createAsyncThunk(
   ) => {
     const state = getState() as RootState;
     const accounts = state.replyke.accounts.accounts;
+    const pushDevice = state.replyke.accounts.deviceIdentifier;
 
     try {
       dispatch(setAuthenticating(true));
 
-      // Sign out from each account on the server (best-effort)
-      const signOutPromises = Object.values(accounts).map(async (account) => {
-        try {
-          await authService.signOut(data.projectId, account.refreshToken);
-        } catch (err) {
-          // Best-effort: log but don't fail the entire operation
-          handleError(err, `Failed to sign out account on server:`);
+      // Per account. Whether a failure is fatal depends on whether an UNBIND
+      // was actually attempted — see `blockedOutcomes` below.
+      const outcomes = await Promise.all(
+        Object.entries(accounts).map(async ([userId, account]) => {
+          try {
+            // See `signOutThunk`: a 2xx can still carry a skipped unbind.
+            warnPushUnbindSkipped(
+              await authService.signOut(
+                data.projectId,
+                account.refreshToken,
+                pushDevice
+              )
+            );
+            return { userId, ok: true as const };
+          } catch (err) {
+            handleError(err, `Failed to sign out account on server:`);
+            return { userId, ok: false as const, error: err };
+          }
+        })
+      );
+
+      // ── The strictness is SCOPED TO UNBIND FAILURES. ─────────────────────
+      //
+      // An account is kept ONLY when the server actually refused to unbind it,
+      // which `isUnbindFailure` reads off the response code. That response is
+      // the server's statement that it attempted the unbind inside the
+      // transaction and committed nothing: the push binding and the token
+      // family are both still there. Clearing the map anyway — which is what
+      // this loop used to do for every failure — deletes the credential for an
+      // account whose binding survived, leaving the user receiving
+      // notifications from it with nothing left able to stop them.
+      //
+      // Every other failure keeps the old best-effort behaviour ON PURPOSE,
+      // and this is where keying on `Boolean(pushDevice)` did real damage:
+      // any app that had ever called `register()` has a stored identifier, so
+      // an OFFLINE sign-out-all rejected and left every account in the map —
+      // the user could not sign out at all. A transport failure carries no
+      // response; a quota, freeze, migration, rate-limit or validation
+      // rejection carries a different code; none of them attempted an unbind.
+      // Blocking on any of them contradicts the server's own rule that a user
+      // can ALWAYS sign out.
+      const blockedOutcomes = outcomes.filter(
+        (outcome) => !outcome.ok && isUnbindFailure(outcome.error),
+      );
+      const blockedIds = new Set(blockedOutcomes.map((o) => o.userId));
+      const blocked = blockedIds.size > 0;
+
+      if (!blocked) {
+        dispatch(clearAllAccounts());
+      } else {
+        // Drop everything the guarantee does not protect — the accounts that
+        // signed out cleanly AND the ones whose failure never reached the
+        // unbind. Only a refused unbind keeps its entry, to be retried.
+        for (const outcome of outcomes) {
+          if (!blockedIds.has(outcome.userId)) dispatch(removeAccount(outcome.userId));
         }
-      });
+        // The user asked to sign out of everything, so the live session ends
+        // either way — an access token is transient state, not the credential
+        // the guarantee is about.
+        dispatch(setActiveAccount(null));
+        dispatch(setSignedOut(true));
+      }
 
-      await Promise.all(signOutPromises);
-
-      // Clear all local state
-      dispatch(clearAllAccounts());
       dispatch(resetAuth());
       dispatch(clearUserInUserSlice());
       dispatch(baseApi.util.resetApiState());
+      dispatch(resetAccountScopedState());
+
+      if (blocked) {
+        return rejectWithValue(
+          `Failed to sign out ${blockedOutcomes.length} of ${outcomes.length} accounts. Their sessions are still active — retry.`
+        );
+      }
 
       return;
     } catch (error) {
@@ -567,6 +1124,32 @@ export const signOutAllThunk = createAsyncThunk(
   }
 );
 
+/**
+ * A stored session that could not be restored at launch, carrying the one fact
+ * the failure handling turns on.
+ *
+ * Internal: the launch path's rejection is already reachable as
+ * `action.error.message`, and a second exported error type alongside
+ * `AccountTransitionError` would ask integrators to learn two. What this class
+ * exists for is to get `credentialRejected` from the unwrap site to the catch
+ * without every other throw in the `try` (the cap refusal, an unexpected one)
+ * being mistaken for a refresh failure.
+ */
+class StoredSessionRestoreError extends Error {
+  readonly credentialRejected: boolean;
+
+  constructor(message: string, credentialRejected: boolean) {
+    super(message);
+    this.name = "StoredSessionRestoreError";
+    this.credentialRejected = credentialRejected;
+  }
+}
+
+/** The cap refusal thrown by step 1's Gate-2 branch, and only that. */
+function isAccountLimitRefusal(error: unknown): boolean {
+  return error instanceof Error && error.message === ACCOUNT_LIMIT_MESSAGE;
+}
+
 // Initialize auth - handles the startup flow
 export const initializeAuthThunk = createAsyncThunk(
   "auth/initialize",
@@ -576,7 +1159,7 @@ export const initializeAuthThunk = createAsyncThunk(
   ) => {
     // Agora divergence #8: register the transport callbacks HERE — this thunk runs in both
     // standard mode (ReplykeProvider) and integration mode (consumer-owned store), with the
-    // live store's getState/dispatch and the projectId in scope, before the boot latch opens.
+    // live store's getState/dispatch and the projectId in scope, before the auth gate opens.
     registerAccessTokenGetter(
       () => (getState() as RootState).replyke.auth.accessToken
     );
@@ -584,37 +1167,211 @@ export const initializeAuthThunk = createAsyncThunk(
       const result = await dispatch(
         requestNewAccessTokenThunk({ projectId: data.projectId })
       );
-      return requestNewAccessTokenThunk.fulfilled.match(result)
-        ? (result.payload as string | undefined)
+      return requestNewAccessTokenThunk.fulfilled.match(result) && result.payload
+        ? (result.payload as string)
         : undefined;
     });
 
     try {
-      // Step 1: If we have a signed token, verify external user
       if (!data.signedToken) {
-        // No token (or it was taken away): no external sign-in is under way, and an
-        // earlier attempt's failure no longer describes anything.
+        // Agora divergence #10. No token (or it was taken away): no external sign-in is
+        // under way, and an earlier attempt's failure no longer describes anything.
         dispatch(setExternalAuth({ status: "idle" }));
       }
+
+      // Step 1: If we have a signed token, verify external user.
+      //
+      // A FULFILLED verify has already established the session — it dispatched
+      // `setTokens` (access AND refresh) plus `setUser` into both slices,
+      // which is precisely what step 2 would do. So step 2 is redundant on
+      // this path, and worse than redundant: the refresh exchange ROTATES,
+      // spending a refresh token minted milliseconds ago for nothing.
+      //
+      // Returning here is also what keeps the failure branch below honest.
+      // That branch discards the credential and lands signed-out, which is the
+      // right answer for "a STORED token turned out to be dead" — the case the
+      // decision was made for. It is the wrong answer for a session minted
+      // seconds earlier: a single network blip in the ~100ms window between
+      // verify and refresh would sign the user out of a perfectly good
+      // session. Integration-mode apps feel that worst — they have no stored
+      // accounts and no picker to recover through, and this thunk will not
+      // re-run (its effect deps are unchanged and `initialized` latches), so
+      // the app would sit signed-out until a reload.
+      //
+      // A REJECTED verify falls through: a stored account may still be
+      // restorable, which is the behavior this path has always had.
       if (data.signedToken) {
-        await dispatch(
+        const verified = await dispatch(
           verifyExternalUserThunk({
             projectId: data.projectId,
             userJwt: data.signedToken,
           })
         );
+
+        if (verifyExternalUserThunk.fulfilled.match(verified)) return;
+
+        // ── Gate 2 × the launch path. ──────────────────────────────────────
+        //
+        // An integration-mode app with a full map booting as a NEW user gets
+        // its just-minted session signed out by Gate 2 — correctly — and would
+        // then fall through to step 2 and quietly restore whichever stored
+        // account happens to be selected, as if the app's own signed token had
+        // never been presented. Worse, with no stored account it would land
+        // silently signed-out on EVERY launch, with no error and no route
+        // through: the rejection has no call site to reach, because the app
+        // never called anything.
+        //
+        // So this failure surfaces instead of being swallowed: throw into the
+        // catch below, which lands observably signed-out and logs a reason,
+        // while `accountLimitReached` (set by Gate 2 and cleared by nothing on
+        // that path) stays true for the UI to read. `setInitialized(true)`
+        // still runs in `finally` — see the note there.
+        //
+        // Discriminated on the REJECTION PAYLOAD, statelessly. Reading
+        // `accountLimitReached` across the dispatch instead would be a sticky
+        // latch: nothing ever sets it back to `false` (only a successful
+        // admission or a removal clears it), and `ReplykeStoreProvider`
+        // re-dispatches this thunk on EVERY `signedToken` change with no
+        // `initialized` guard. So a user refused once, whose host app then
+        // rotated its signed JWT, would re-enter here with the flag already
+        // true, fail the "did it just flip?" test, and fall through to step 2 —
+        // silently restoring the previous account. Exactly the swallow this
+        // branch exists to prevent.
+        //
+        // Safe to key on the payload: `verifyExternalUserThunk` has no caller
+        // outside this thunk and is not exported from `index.ts`, so nothing
+        // downstream rethrows its payload as a user-facing message.
+        if (verified.payload === ACCOUNT_LIMIT_MESSAGE) {
+          throw new Error(ACCOUNT_LIMIT_MESSAGE);
+        }
       }
 
-      // Step 2: Try to refresh access token
-      await dispatch(
+      // Step 2: Try to refresh access token.
+      //
+      // No stored credential AND no account selected is not a failure — it is
+      // a first launch, or a launch after a sign-out. Bail before the refresh
+      // so the failure branch below means what it says. A selected account
+      // with no usable credential IS a failure, and falls through to the
+      // refresh (which now rejects for exactly that) so it lands observably.
+      const bootState = getState() as RootState;
+      if (
+        !bootState.replyke.auth.refreshToken &&
+        !bootState.replyke.accounts.activeAccountId
+      ) {
+        return;
+      }
+
+      const result = await dispatch(
         requestNewAccessTokenThunk({ projectId: data.projectId })
       );
+
+      // This is the fifth unwrap site and the most consequential one. Until
+      // now the `await`ed dispatch resolved even for a rejected thunk, so the
+      // `catch` below was DEAD CODE for exactly the failure that matters: an
+      // active account whose stored refresh token had expired reproduced the
+      // stranded state on every single launch, unobserved.
+      if (
+        !requestNewAccessTokenThunk.fulfilled.match(result) ||
+        !result.payload
+      ) {
+        throw new StoredSessionRestoreError(
+          (typeof result.payload === "string" && result.payload) ||
+            "Could not restore the stored session.",
+          requestNewAccessTokenThunk.rejected.match(result)
+            ? Boolean(result.meta.credentialRejected)
+            : // Fulfilled carrying no access token: the exchange produced no
+              // session, which is a property of the credential rather than of
+              // the connection that plainly worked.
+              true
+        );
+      }
     } catch (error) {
       handleError(error, "Auth initialization failed:");
+
+      // ── WHICH FAILURE WAS THIS? Three answers, three different endings. ──
+      //
+      // The distinction has to be REAL rather than best-effort, in both
+      // directions: tearing down on a transport failure signs a user out for
+      // opening the app offline, and marking on one badges healthy accounts as
+      // needing a re-authentication every time someone loses signal.
+      const restoreFailure =
+        error instanceof StoredSessionRestoreError ? error : null;
+
+      // 1. TRANSPORT FAILURE — the server was never reached, so nothing has
+      //    been learned about the stored credential. Leave the account
+      //    selected, leave the map alone, mark nothing, and above all do NOT
+      //    record a deliberate sign-out: this used to fire on ANY error, so a
+      //    single offline launch signed the user out and PERSISTED it, against
+      //    the transition core's own rule that a transport failure is not a
+      //    dead account. The session is restored by the next launch, or sooner
+      //    by the reactive refresh on the first request that takes a 401/403.
+      if (restoreFailure && !restoreFailure.credentialRejected) {
+        throw error;
+      }
+
+      // 2. THE SERVER REFUSED THE CREDENTIAL — mark the account before the
+      //    teardown clears the pointer to it. Launch is the most common way a
+      //    revoked credential is discovered, and without this it took a second
+      //    failure (the user tapping the account in the switcher) to surface
+      //    what the first one already proved.
+      if (restoreFailure?.credentialRejected) {
+        const rejectedAccountId = (getState() as RootState).replyke.accounts
+          .activeAccountId;
+        if (rejectedAccountId) {
+          dispatch(
+            setAccountNeedsReauth({
+              userId: rejectedAccountId,
+              needsReauth: true,
+            })
+          );
+        }
+      }
+
+      // Land signed-out with the account entries intact, exactly like a failed
+      // remove/sign-out — one consistent answer to "a stored token turned out
+      // to be dead". The user picks from the switcher; they are never silently
+      // moved into an account they did not ask for. `signedOut` is what stops
+      // Phase A re-activating the first stored account on the next launch.
+      dispatch(resetAuth());
+      dispatch(clearUserInUserSlice());
+      dispatch(baseApi.util.resetApiState());
+      dispatch(resetAccountScopedState());
+
+      // 3. REFUSED AT THE ACCOUNT CAP — the session still goes (the host
+      //    believes a user we could not admit is signed in, so acting as
+      //    anybody else would be acting as the wrong person), but the SELECTION
+      //    and the signed-out flag do not.
+      //
+      //    Persisting `signedOut: true` here is what wedged the app: nobody
+      //    signed out — an admission was refused — and the flag is exactly what
+      //    stops Phase A restoring a stored account, so every subsequent launch
+      //    reproduced the identical dead end with no route through. Leaving the
+      //    selection where it was means the next launch behaves as it would
+      //    have without the refused attempt, which is the same rule
+      //    `refuseAtAccountLimit` already applies on the OAuth path.
+      //    `accountLimitReached` stays raised for the UI to read.
+      if (!isAccountLimitRefusal(error)) {
+        dispatch(setActiveAccount(null));
+        dispatch(setSignedOut(true));
+      }
+
+      // Rethrow so the reason is REACHABLE, not just logged. Swallowing left
+      // it in a `console.error` that the log-level setter can silence, with no
+      // way for an app to tell "you signed out" apart from "your stored
+      // session expired" — both land on `signedOut: true`.
+      //
+      // Safe to throw: both providers dispatch this thunk bare, with no
+      // `.unwrap()` and no `.catch()`, and nothing subscribes to it in
+      // `extraReducers`. So it produces a rejected ACTION, never an unhandled
+      // rejection, and the message surfaces as `action.error.message` for a
+      // caller that wants it. The teardown above has already run, and
+      // `setInitialized(true)` still runs in `finally` below.
+      throw error;
     } finally {
+      // ALWAYS — this is what opens the request-path auth gate. Withholding it
+      // to "fail closed" would park every outbound request behind the 5s ready
+      // timeout, silently, for the life of the session. See config/authGate.ts.
       dispatch(setInitialized(true));
-      // Agora divergence #8: release the boot latch — parked content requests may now fly.
-      markAuthSettled();
     }
   }
 );

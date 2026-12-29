@@ -10,10 +10,18 @@ import useAskContent from "./useAskContent";
 beforeEach(() => {
   setApiBaseUrl("https://api.replyke.io/v7");
 });
+// Isolate the hook's 403 refresh-retry logic from the auth thunk/store: the
+// shared single-flight is exercised in refreshAccessToken's own coverage.
+vi.mock("../../config/refreshAccessToken", () => ({
+  refreshAccessToken: vi.fn(),
+}));
+import { refreshAccessToken } from "../../config/refreshAccessToken";
+const mockedRefresh = vi.mocked(refreshAccessToken);
 
 afterEach(() => {
   setApiBaseUrl("http://localhost:4000/v7");
   vi.unstubAllGlobals();
+  mockedRefresh.mockReset();
 });
 
 function sse(event: string, data: unknown): string {
@@ -182,6 +190,203 @@ describe("useAskContent", () => {
     expect(result.current.answer).toBe("");
     expect(result.current.loading).toBe(false);
     expect(result.current.streaming).toBe(false);
+  });
+
+  it("refreshes once and retries on a bare 403 (expired token), then streams", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response("Forbidden", { status: 403 }))
+      .mockResolvedValueOnce(
+        makeStreamResponse([sse("token", { content: "hi" }), sse("done", {})]),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    mockedRefresh.mockResolvedValue("fresh-token");
+
+    const { result } = renderHookWithAxios(() => useAskContent(), {
+      accessToken: "stale-token",
+      refreshToken: "r",
+    });
+
+    act(() => {
+      result.current.ask({ query: "hello" });
+    });
+
+    await waitFor(() => expect(result.current.answer).toBe("hi"));
+    expect(mockedRefresh).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    // The retry carries the freshly rotated token.
+    expect(fetchMock.mock.calls[1][1].headers.Authorization).toBe(
+      "Bearer fresh-token",
+    );
+    expect(result.current.error).toBeNull();
+  });
+
+  it("does not refresh on a coded 403 (plan-required) and surfaces the error", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          error: "Semantic search requires a paid plan",
+          code: "project/plan-required",
+        }),
+        { status: 403 },
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { result } = renderHookWithAxios(() => useAskContent(), {
+      accessToken: "tok",
+    });
+
+    act(() => {
+      result.current.ask({ query: "hello" });
+    });
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.error).toBe("Semantic search requires a paid plan");
+    expect(mockedRefresh).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("refreshes once and retries on a bare 401, then streams", async () => {
+    // 401 was previously terminal here, on the reasoning that it meant "no
+    // token, nothing to refresh". Wrong whenever a refresh token is present but
+    // the access token is not — a failed bootstrap, or the auth gate's ready
+    // timeout — where it told a signed-in user they were signed out. It also
+    // contradicted the axios interceptor, which treats a bare 401 as
+    // refreshable.
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response("Unauthorized", { status: 401 }))
+      .mockResolvedValueOnce(
+        makeStreamResponse([sse("token", { content: "hi" }), sse("done", {})]),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    mockedRefresh.mockResolvedValue("fresh-token");
+
+    // A refresh token but no access token — the failed-bootstrap / ready-timeout
+    // shape, where the old code told a signed-in user they were signed out.
+    const { result } = renderHookWithAxios(() => useAskContent(), {
+      refreshToken: "r",
+    });
+
+    act(() => {
+      result.current.ask({ query: "hello" });
+    });
+
+    await waitFor(() => expect(result.current.answer).toBe("hi"));
+    expect(mockedRefresh).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(result.current.error).toBeNull();
+    expect(fetchMock.mock.calls[1][1].headers.Authorization).toBe(
+      "Bearer fresh-token",
+    );
+  });
+
+  it("refreshes on a coded 401; surfaces the signed-out message when that fails (Agora divergence #3)", async () => {
+    // Upstream surfaces a coded 401 without refreshing. Every Agora error carries
+    // a `code`, including the 401 for an expired access token, so a 401 always
+    // attempts the refresh first.
+    mockedRefresh.mockResolvedValue(undefined);
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          error: "Authentication required to filter by membership.",
+          code: "space/auth-required",
+        }),
+        { status: 401 },
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { result } = renderHookWithAxios(() => useAskContent());
+
+    act(() => {
+      result.current.ask({ query: "hello" });
+    });
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.error).toBe(
+      "You must be signed in to use AI search.",
+    );
+    expect(mockedRefresh).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("surfaces a coded 401 returned by the RETRY instead of the generic message", async () => {
+    // The retry carries a fresh token, so a 401 here is the server saying
+    // something specific. Flattening it to "you must be signed in" loses that,
+    // and left 401 asymmetric with 403 — a coded 403 on the retry falls through
+    // to the generic !ok handler, which surfaces the server's own message.
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response("Unauthorized", { status: 401 }))
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            error: "Authentication required to filter by membership.",
+            code: "space/auth-required",
+          }),
+          { status: 401 },
+        ),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    mockedRefresh.mockResolvedValue("fresh-token");
+
+    const { result } = renderHookWithAxios(() => useAskContent(), {
+      refreshToken: "r",
+    });
+
+    act(() => {
+      result.current.ask({ query: "hello" });
+    });
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(result.current.error).toBe(
+      "Authentication required to filter by membership.",
+    );
+  });
+
+  it("still tells a genuinely signed-out caller to sign in", async () => {
+    // Bare 401 with nothing to refresh with: the message must stay the
+    // signed-out one, not the session-expired one the 403 path uses.
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(new Response("Unauthorized", { status: 401 }));
+    vi.stubGlobal("fetch", fetchMock);
+    mockedRefresh.mockResolvedValue(undefined);
+
+    const { result } = renderHookWithAxios(() => useAskContent());
+
+    act(() => {
+      result.current.ask({ query: "hello" });
+    });
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.error).toBe("You must be signed in to use AI search.");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("surfaces a session-expired error when the refresh yields no token", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(new Response("Forbidden", { status: 403 }));
+    vi.stubGlobal("fetch", fetchMock);
+    mockedRefresh.mockResolvedValue(undefined);
+
+    const { result } = renderHookWithAxios(() => useAskContent(), {
+      accessToken: "stale-token",
+    });
+
+    act(() => {
+      result.current.ask({ query: "hello" });
+    });
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.error).toBe(
+      "Your session has expired. Please sign in again.",
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("does not call fetch for a blank query or a missing project", async () => {

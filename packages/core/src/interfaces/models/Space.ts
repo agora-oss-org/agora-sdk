@@ -54,6 +54,10 @@ export interface Space {
   visibility: SpaceVisibility;
   requireJoinApproval: boolean;
 
+  // NSFW
+  nsfw: boolean; // The space's own NSFW flag
+  nsfwEffective: boolean; // Denormalized: own nsfw OR any ancestor space's nsfw
+
   // Hierarchy
   parentSpaceId: string | null;
   depth: number;
@@ -146,6 +150,22 @@ export interface DeclineMemberResponse {
   };
 }
 
+export interface BanMemberResponse {
+  message: string;
+  membership: {
+    id: string;
+    status: "banned";
+  };
+}
+
+export interface UnbanMemberResponse {
+  message: string;
+  membership: {
+    id: string;
+    status: "active";
+  };
+}
+
 export interface CheckMyMembershipResponse {
   isMember: boolean;
   role: "admin" | "moderator" | "member" | null;
@@ -160,34 +180,10 @@ export interface CheckMyMembershipResponse {
   };
 }
 
+// The server replies with `{ message }` only — it does not echo the deleted
+// space or any per-table counts.
 export interface DeleteSpaceResponse {
   message: string;
-  deletedSpace: {
-    id: string;
-    name: string;
-  };
-  counts: {
-    entities: number;
-    members: number;
-    childSpaces: number;
-  };
-}
-
-// Digest config types
-export interface DigestConfig {
-  digestEnabled: boolean;
-  digestWebhookUrl: string | null;
-  digestWebhookSecret: string | null; // Masked as "••••••••" when set
-  digestScheduleHour: number | null;
-  digestTimezone: string | null;
-}
-
-export interface UpdateDigestConfigProps {
-  digestEnabled?: boolean;
-  digestWebhookUrl?: string | null;
-  digestWebhookSecret?: string | null;
-  digestScheduleHour?: number | null;
-  digestTimezone?: string | null;
 }
 
 // Space include types (following Entity/User pattern)
