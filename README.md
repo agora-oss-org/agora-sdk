@@ -109,7 +109,7 @@ You can think of Agora as having two core layers:
 
 ### 1. The API (Foundation)
 
-The base layer of Agora is its API, served by the [Agora server](https://github.com/jenova-marie/agora). Everything the system can do, you can do through the API - whether it's posting a comment, reporting content, creating a new entity, or updating a user profile.
+The base layer of Agora is its API, served by the [Agora server](https://github.com/agora-oss-org/agora-server). Everything the system can do, you can do through the API - whether it's posting a comment, reporting content, creating a new entity, or updating a user profile.
 
 The API is **private by default**: it sits behind an auth wall that requires a valid JWT on every route except an explicit pre-sign-in allowlist (see [Privacy model](#-privacy-model-private-by-default)). New routes are therefore authenticated unless someone deliberately opens them — the API fails closed, not open. The SDK handles the token for you: it attaches the current access token to every request, refreshes once on a `401`, and shares a single in-flight refresh across all request paths.
 
@@ -219,7 +219,7 @@ export default App;
 
 ## 🤖 Claude Code Skills
 
-> **Building with an AI coding agent? Install the Agora skill first.** Agora ships a [Claude Code](https://claude.com/claude-code) plugin (hosted in [`jenova-marie/agora-plugins`](https://github.com/jenova-marie/agora-plugins)) that teaches Claude (and any Claude-powered agent) how to build on this SDK correctly — and, crucially, *where Agora diverges from upstream Replyke*, so the agent doesn't generate code that won't compile or quietly talks to the wrong server.
+> **Building with an AI coding agent? Install the Agora skill first.** Agora ships a [Claude Code](https://claude.com/claude-code) plugin (hosted in [`agora-oss-org/agora-plugins`](https://github.com/agora-oss-org/agora-plugins)) that teaches Claude (and any Claude-powered agent) how to build on this SDK correctly — and, crucially, *where Agora diverges from upstream Replyke*, so the agent doesn't generate code that won't compile or quietly talks to the wrong server.
 
 The bundled skill gives an agent:
 
@@ -232,11 +232,11 @@ It resolves API details from a bundled API-surface index and your own installed 
 ### Install
 
 ```
-/plugin marketplace add jenova-marie/agora-plugins
+/plugin marketplace add agora-oss-org/agora-plugins
 /plugin install agora@agora-plugins
 ```
 
-Then just describe the task — e.g. *"add a comment section to this screen with @agora-sdk/expo"* — and the skill activates automatically (it's namespaced `agora:sdk`). Source and docs live in the [`agora-plugins`](https://github.com/jenova-marie/agora-plugins) repo.
+Then just describe the task — e.g. *"add a comment section to this screen with @agora-sdk/expo"* — and the skill activates automatically (it's namespaced `agora:sdk`). Source and docs live in the [`agora-plugins`](https://github.com/agora-oss-org/agora-plugins) repo.
 
 ## Comparison With Alternatives
 

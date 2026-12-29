@@ -60,7 +60,7 @@ This is *why* there is no test suite wired up — but it is **not** a blanket bl
   - set `test.server.deps.inline: [/@agora-sdk\//]` so Vite transforms the dep instead of letting
     Node externalize it.
 - **Downstream consumers in a node-env runner** hit it the same way. The sibling
-  [`agora-sdk-plus`](https://github.com/jenova-marie/agora-sdk-plus) repo, whose vitest imports the
+  [`agora-sdk-plus`](https://github.com/agora-oss-org/agora-sdk-plus) repo, whose vitest imports the
   *published* `@agora-sdk/core`, aliases it to a minimal in-repo stub for exactly this reason.
 
 So: adding a test suite here is feasible. Test each package's own source directly, and alias/inline

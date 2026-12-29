@@ -61,7 +61,7 @@ git commit -m "🔖 chore(release): $TAG"
 git tag -a "$TAG" -m "Release $TAG"
 
 # Push the branch + tag to every mirror that exists. The GitHub fork
-# (github.com/jenova-marie/agora-sdk) is where publish.yml runs — the tag MUST reach it to
+# (github.com/agora-oss-org/agora-sdk) is where publish.yml runs — the tag MUST reach it to
 # trigger the npm publish. That fork has been named both `github` and `upstream` over time, so
 # try both; `origin` is the private git.rso mirror.
 PUSHED_GITHUB=0
@@ -80,7 +80,7 @@ if [ "$PUSHED_GITHUB" -eq 0 ]; then
   echo "Error: $TAG was committed and tagged locally, but no github.com remote exists, so the" >&2
   echo "tag never reached GitHub — publish.yml will NOT run and nothing will be published." >&2
   echo "Add the fork remote and push the tag by hand:" >&2
-  echo "  git remote add github git@github.com:jenova-marie/agora-sdk.git" >&2
+  echo "  git remote add github git@github.com:agora-oss-org/agora-sdk.git" >&2
   echo "  git push github $BRANCH && git push github $TAG" >&2
   exit 1
 fi

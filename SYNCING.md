@@ -8,9 +8,9 @@ upstream's improvements painless.
 
 | | |
 |---|---|
-| `upstream` | `github.com/jenova-marie/agora-sdk` — tracks upstream (mirrors sublay) main; read-only for us |
+| `upstream` | `github.com/agora-oss-org/agora-sdk` — tracks upstream (mirrors sublay) main; read-only for us |
 | `origin` | private mirror (`git.rso`) |
-| `github` | public mirror (`github.com/jenova-marie/agora-sdk`) |
+| `github` | public mirror (`github.com/agora-oss-org/agora-sdk`) |
 | **`main`** | mirrors `upstream/main` verbatim — **keep upstream's names (now `@sublay/*`, formerly `@replyke/*`), no edits** |
 | **`agora`** | our working branch — `@agora-sdk/*` scope + the base-URL repoint. Pushed to `origin` + `github`. |
 

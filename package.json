@@ -21,12 +21,12 @@
     "typescript"
   ],
   "bugs": {
-    "url": "https://github.com/jenova-marie/agora-sdk/issues"
+    "url": "https://github.com/agora-oss-org/agora-sdk/issues"
   },
   "homepage": "https://www.agora-oss.org",
   "repository": {
     "type": "git",
-    "url": "https://github.com/jenova-marie/agora-sdk.git"
+    "url": "https://github.com/agora-oss-org/agora-sdk.git"
   },
   "private": true,
   "engines": {

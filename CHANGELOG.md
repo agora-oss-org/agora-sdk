@@ -11,6 +11,14 @@ describe how the `@agora-sdk/*` packages diverge from upstream. See
 
 ## [Unreleased]
 
+### Changed
+
+- **GitHub references point at the `agora-oss-org` organisation**, where the repos now live:
+  `agora-oss-org/agora-sdk` (this repo), `agora-oss-org/agora-server` (was `jenova-marie/agora`),
+  `agora-oss-org/agora-plugins` and `agora-oss-org/agora-sdk-plus`. Covers the `repository` /
+  `bugs` fields of all five `package.json` files, the README, CONTRIBUTING, SYNCING and CLAUDE
+  docs, this file's links, and the hint in `scripts/release.sh`. The old URLs still redirect.
+
 ## [2.1.0] - 2026-12-29
 
 ### Upstream sync — v7.13.5
@@ -368,11 +376,11 @@ and each is an upstream-PR candidate.
 ## [1.2.2] - 2026-05-31
 
 ### Removed
-- **Extracted the Claude Code plugin to its own repo, [`jenova-marie/agora-plugins`](https://github.com/jenova-marie/agora-plugins).**
+- **Extracted the Claude Code plugin to its own repo, [`agora-oss-org/agora-plugins`](https://github.com/agora-oss-org/agora-plugins).**
   Removed `plugins/`, `.claude-plugin/`, and the `.claude/skills/` symlink from this repo, keeping the
   fork a clean mirror of upstream + the documented divergences. The README's "Claude Code Skills"
   section still advertises the plugin but now points at the new repo:
-  `/plugin marketplace add jenova-marie/agora-plugins` + `/plugin install agora@agora-plugins`.
+  `/plugin marketplace add agora-oss-org/agora-plugins` + `/plugin install agora@agora-plugins`.
 
 ### Added
 - **`CONTRIBUTING.md`** — contributor guide covering the fork/branch model (PRs target `agora`,
@@ -411,7 +419,7 @@ and each is an upstream-PR candidate.
 
 ### Added
 - **Claude Code plugin `agora-sdk`** (`plugins/agora-sdk/`, listed in `.claude-plugin/marketplace.json`)
-  so other developers' agents can install the skill with `/plugin marketplace add jenova-marie/agora-sdk`
+  so other developers' agents can install the skill with `/plugin marketplace add agora-oss-org/agora-sdk`
   + `/plugin install agora-sdk@agora-sdk`. The skill files live under the plugin's `skills/agora-sdk/`;
   `.claude/skills/agora-sdk` is a symlink to them so the skill is still discovered in-repo from a single
   source. Cross-references to repo-root docs were switched to GitHub URLs (installed plugins are cached
@@ -525,18 +533,18 @@ are folded in here).
   server) is replayed and the server's reuse-detection revokes the token family.
   Clears on a storage reset. Not patched, to keep the fork cleanly mergeable upstream.
 
-[Unreleased]: https://github.com/jenova-marie/agora-sdk/compare/v2.1.0...agora
-[2.1.0]: https://github.com/jenova-marie/agora-sdk/compare/v2.0.0...v2.1.0
-[2.0.0]: https://github.com/jenova-marie/agora-sdk/compare/v1.8.0...v2.0.0
-[1.8.0]: https://github.com/jenova-marie/agora-sdk/compare/v1.7.0...v1.8.0
-[1.7.0]: https://github.com/jenova-marie/agora-sdk/compare/v1.6.0...v1.7.0
-[1.6.0]: https://github.com/jenova-marie/agora-sdk/compare/v1.5.1...v1.6.0
-[1.5.1]: https://github.com/jenova-marie/agora-sdk/compare/v1.5.0...v1.5.1
-[1.5.0]: https://github.com/jenova-marie/agora-sdk/compare/v1.4.0...v1.5.0
-[1.4.0]: https://github.com/jenova-marie/agora-sdk/compare/v1.3.0...v1.4.0
-[1.3.0]: https://github.com/jenova-marie/agora-sdk/compare/v1.2.2...v1.3.0
-[1.2.2]: https://github.com/jenova-marie/agora-sdk/releases/tag/v1.2.2
-[1.2.1]: https://github.com/jenova-marie/agora-sdk/releases/tag/v1.2.1
-[1.2.0]: https://github.com/jenova-marie/agora-sdk/releases/tag/v1.2.0
-[1.1.1]: https://github.com/jenova-marie/agora-sdk/releases/tag/v1.1.1
-[1.1.0]: https://github.com/jenova-marie/agora-sdk/releases/tag/v1.1.0
+[Unreleased]: https://github.com/agora-oss-org/agora-sdk/compare/v2.1.0...agora
+[2.1.0]: https://github.com/agora-oss-org/agora-sdk/compare/v2.0.0...v2.1.0
+[2.0.0]: https://github.com/agora-oss-org/agora-sdk/compare/v1.8.0...v2.0.0
+[1.8.0]: https://github.com/agora-oss-org/agora-sdk/compare/v1.7.0...v1.8.0
+[1.7.0]: https://github.com/agora-oss-org/agora-sdk/compare/v1.6.0...v1.7.0
+[1.6.0]: https://github.com/agora-oss-org/agora-sdk/compare/v1.5.1...v1.6.0
+[1.5.1]: https://github.com/agora-oss-org/agora-sdk/compare/v1.5.0...v1.5.1
+[1.5.0]: https://github.com/agora-oss-org/agora-sdk/compare/v1.4.0...v1.5.0
+[1.4.0]: https://github.com/agora-oss-org/agora-sdk/compare/v1.3.0...v1.4.0
+[1.3.0]: https://github.com/agora-oss-org/agora-sdk/compare/v1.2.2...v1.3.0
+[1.2.2]: https://github.com/agora-oss-org/agora-sdk/releases/tag/v1.2.2
+[1.2.1]: https://github.com/agora-oss-org/agora-sdk/releases/tag/v1.2.1
+[1.2.0]: https://github.com/agora-oss-org/agora-sdk/releases/tag/v1.2.0
+[1.1.1]: https://github.com/agora-oss-org/agora-sdk/releases/tag/v1.1.1
+[1.1.0]: https://github.com/agora-oss-org/agora-sdk/releases/tag/v1.1.0

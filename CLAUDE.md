@@ -5,7 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## ⚠️ This is a fork of Replyke — read this first
 
 Agora is a fork of [replyke/monorepo](https://github.com/replyke/monorepo), rescoped to
-`@agora-sdk/*` and repointed at an [Agora server](https://github.com/jenova-marie/agora). The
+`@agora-sdk/*` and repointed at an [Agora server](https://github.com/agora-oss-org/agora-server). The
 fork's entire value is that its divergence from upstream is **tiny and documented**, which keeps
 upstream merges cheap. Before editing, understand the branch model and the thirteen divergences —
 full detail is in [SYNCING.md](SYNCING.md); contributor-facing rules are in [CONTRIBUTING.md](CONTRIBUTING.md).
@@ -198,7 +198,7 @@ render before any request fires. `config/axios.ts` stamps `baseURL` via a reques
 
 ## Related repos
 
-- **Server:** [jenova-marie/agora](https://github.com/jenova-marie/agora) — the API this SDK targets
-- **AI tooling:** [jenova-marie/agora-plugins](https://github.com/jenova-marie/agora-plugins) — the
+- **Server:** [agora-oss-org/agora-server](https://github.com/agora-oss-org/agora-server) — the API this SDK targets
+- **AI tooling:** [agora-oss-org/agora-plugins](https://github.com/agora-oss-org/agora-plugins) — the
   Claude Code plugin/skill (`agora:sdk`) that teaches agents to build on this SDK; it was extracted
   out of this repo to keep the fork clean
