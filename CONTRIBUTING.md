@@ -38,7 +38,7 @@ that delta small is what makes upstream merges cheap, so the branch model matter
 **Open every pull request against the `agora` branch, never `main`.** A PR to `main` breaks the
 sync model and will be redirected.
 
-Twelve things — and only these — diverge from upstream. [SYNCING.md](SYNCING.md) is the
+Thirteen things — and only these — diverge from upstream. [SYNCING.md](SYNCING.md) is the
 authoritative list, with file paths; in short:
 
 1. **Base-URL repoint** — the SDK reads its API base URL from the `baseUrl` prop via
@@ -47,8 +47,8 @@ authoritative list, with file paths; in short:
 2. **The scope and identifier rename is scripted, not hand-edited.** `./rename-to-agora.sh`
    (idempotent) converts `@replyke/*` and `@sublay/*` imports to `@agora-sdk/*` and upstream's
    `Sublay*` identifiers back to `Replyke*`. **Don't rename imports or identifiers by hand.**
-3. **Auth-flow behavior** — `SignUpResult`, always-clear-on-sign-out, and the reactive refresh
-   keyed on **401** (not upstream's 403, since Agora returns 401 on token expiry).
+3. **Auth-flow behavior** — `SignUpResult`, and the reactive refresh keyed on **any 401 and never
+   a 403** (upstream refreshes on a 401/403 with no error `code`; every Agora error has one).
 4. **Entity `include` passthrough** in `useEntityData`.
 5. **Feed-ranking algorithms** — the `decay` / `gravity` / `wilson` / `bayesian` sort options.
 6. **`emailRedirectTo`** on the native-auth email requests.
@@ -61,6 +61,8 @@ authoritative list, with file paths; in short:
 10. **External sign-in status** — `externalAuthStatus` / `externalAuthError` on `useAuth()`.
 11. **Default request timeout** — 30 seconds, `setRequestTimeout(ms)` to change it.
 12. **Unread-count badge hook** — `useUnreadAppNotificationsCount()`.
+13. **Space membership from `membership/me`** — `useSpaceData` asks the server for the user's
+    membership when a space arrives without `memberPermissions`.
 
 Every hand-modified upstream file carries a `Modified from the original @replyke/core source.`
 header (Apache-2.0 §4(b)) — **preserve it**, extend it when you add a modification, and keep edits
