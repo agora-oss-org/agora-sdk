@@ -13,6 +13,9 @@ describe how the `@agora-sdk/*` packages diverge from upstream. See
 
 ### Added
 
+- **`useUnreadAppNotificationsCount()`** returns the unread notification count alone
+  (`{ unreadCount, refresh }`), for a badge that should not load the whole list. Divergence from
+  upstream — see SYNCING.md #12.
 - **`useAppNotifications()` returns `loadFailed`**: true when the first page failed to load, so a
   screen can tell a failure from an empty inbox (part of the fix below — divergence #9).
 - **`useAuth()` reports how an external sign-in went: `externalAuthStatus` and

@@ -1,6 +1,7 @@
 // Modified from the original @replyke/core source.
 // Modifications Copyright 2026 Jenova Marie — export the new SignUpResult type; add
 // additive Agora* aliases for the public API (divergence #7, see block at EOF).
+// Divergence #12: export useUnreadAppNotificationsCount.
 // Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 
 // Helpers & Utilities
@@ -153,6 +154,8 @@ export {
 export {
   useAppNotifications,
   useAppNotificationsActions,
+  useUnreadAppNotificationsCount,
+  type UseUnreadAppNotificationsCountValues,
   type UseAppNotificationsProps,
   type UseAppNotificationsValues,
 } from "./hooks/app-notifications";
