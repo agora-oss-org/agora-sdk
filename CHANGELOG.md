@@ -11,6 +11,8 @@ describe how the `@agora-sdk/*` packages diverge from upstream. See
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-29
+
 ### Upstream sync — v7.13.5
 
 Merged upstream `main` at v7.13.5 (was v7.8.2; 765 commits). See SYNCING.md.
@@ -523,7 +525,8 @@ are folded in here).
   server) is replayed and the server's reuse-detection revokes the token family.
   Clears on a storage reset. Not patched, to keep the fork cleanly mergeable upstream.
 
-[Unreleased]: https://github.com/jenova-marie/agora-sdk/compare/v2.0.0...agora
+[Unreleased]: https://github.com/jenova-marie/agora-sdk/compare/v2.1.0...agora
+[2.1.0]: https://github.com/jenova-marie/agora-sdk/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/jenova-marie/agora-sdk/compare/v1.8.0...v2.0.0
 [1.8.0]: https://github.com/jenova-marie/agora-sdk/compare/v1.7.0...v1.8.0
 [1.7.0]: https://github.com/jenova-marie/agora-sdk/compare/v1.6.0...v1.7.0
