@@ -78,7 +78,7 @@ full detail is in [SYNCING.md](SYNCING.md); contributor-facing rules are in [CON
    `requireAuth` on `/auth/change-password` and the account-deletion routes. A request that
    arrives with its own `Authorization` header is never retried by the transport (upstream's push
    reconciliation sends a non-active account's token that way). See SYNCING.md #8.
-9. **Upstream bug fixes we carry** (12 upstream files + 1 new, each with the `Modified from the
+9. **Upstream bug fixes we carry** (13 upstream files + 1 new, each with the `Modified from the
    original @replyke/core source.` header): generic upstream bugs, not Agora behavior — every one is
    an upstream-PR candidate and dissolves when upstream fixes it. Comment threads: `useReplies`
    sends the entity's id (it never worked without it), keeps a stable hook count, retries a failed
@@ -87,7 +87,8 @@ full detail is in [SYNCING.md](SYNCING.md); contributor-facing rules are in [CON
    the parent's `replies` too (`helpers/markCommentAsDeletedInTree.ts`,
    `removeCommentFromTree.ts`, new `updateCommentInTree.ts`). Mentions: four `useUserMentions`
    fixes, and `useEntityList().createEntity` forwards `mentions`. Notifications: a failed first page
-   stops `loading` and sets `loadFailed` on `useAppNotifications`. See SYNCING.md #9.
+   stops `loading` and sets `loadFailed` on `useAppNotifications`. Request interceptors:
+   `useAxiosPrivate` installs one pair for all mounts instead of one per mount. See SYNCING.md #9.
 10. **External sign-in status** (3 files — `store/slices/authSlice.ts`, `authThunks.ts`,
     `hooks/auth/useAuth.ts`): `useAuth()` returns `externalAuthStatus` / `externalAuthError`, so an
     app can tell a refused `signedToken` from one still being checked. Additive. See SYNCING.md #10.

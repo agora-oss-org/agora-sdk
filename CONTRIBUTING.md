@@ -55,8 +55,8 @@ authoritative list, with file paths; in short:
 7. **`Agora*` public-API aliases** — aliases, not renames; internals keep `Replyke*`.
 8. **JWT-required reads** — auth lives in the shared transport, because the Agora server requires
    a token on every content route. Never "fix" this toward upstream's public reads.
-9. **Upstream bug fixes we carry** — comment threads (`useReplies` and friends), mentions, and
-   the notification list's failed first page.
+9. **Upstream bug fixes we carry** — comment threads (`useReplies` and friends), mentions, the
+   notification list's failed first page, and `useAxiosPrivate`'s one shared interceptor pair.
    Each is an upstream-PR candidate and dissolves when upstream fixes it.
 10. **External sign-in status** — `externalAuthStatus` / `externalAuthError` on `useAuth()`.
 11. **Default request timeout** — 30 seconds, `setRequestTimeout(ms)` to change it.

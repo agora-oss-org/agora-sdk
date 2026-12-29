@@ -379,4 +379,75 @@ describe("useAxiosPrivate", () => {
       );
     });
   });
+
+  // Agora (SYNCING.md #9): one pair for any number of mounts.
+  describe("shares one interceptor pair", () => {
+    const count = (manager: unknown) =>
+      (manager as { handlers: unknown[] }).handlers.filter(Boolean).length;
+
+    it("adds no pair for a second or third mount, and ejects with the last", () => {
+      mockedUseAuth.mockReturnValue({
+        accessToken: "token-a",
+        requestNewAccessToken: vi.fn(),
+      } as never);
+      const before = {
+        request: count(axiosPrivate.interceptors.request),
+        response: count(axiosPrivate.interceptors.response),
+      };
+
+      const first = renderHook(() => useAxiosPrivate());
+      const second = renderHook(() => useAxiosPrivate());
+      const third = renderHook(() => useAxiosPrivate());
+      expect(count(axiosPrivate.interceptors.request)).toBe(before.request + 1);
+      expect(count(axiosPrivate.interceptors.response)).toBe(before.response + 1);
+
+      first.unmount();
+      second.unmount();
+      expect(count(axiosPrivate.interceptors.request)).toBe(before.request + 1);
+
+      third.unmount();
+      expect(count(axiosPrivate.interceptors.request)).toBe(before.request);
+      expect(count(axiosPrivate.interceptors.response)).toBe(before.response);
+    });
+
+    it("sends the newest token after a re-render, with the first mount gone", async () => {
+      mockedUseAuth.mockReturnValue({
+        accessToken: "token-a",
+        requestNewAccessToken: vi.fn(),
+      } as never);
+      const adapter = vi.fn(async (config: InternalAxiosRequestConfig) =>
+        okAxiosResponse({ ok: true }, 200, config),
+      );
+      stubAxiosAdapter(axiosPrivate, adapter);
+
+      const first = renderHook(() => useAxiosPrivate());
+      const second = renderHook(() => useAxiosPrivate());
+      mockedUseAuth.mockReturnValue({
+        accessToken: "token-b",
+        requestNewAccessToken: vi.fn(),
+      } as never);
+      second.rerender();
+      first.unmount();
+
+      await axiosPrivate.get("/x");
+
+      expect(adapter.mock.calls[0][0].headers.Authorization).toBe("Bearer token-b");
+      second.unmount();
+    });
+
+    it("refreshes once for one 401 with many mounts", async () => {
+      const requestNewAccessToken = vi.fn(async () => "token-new");
+      mockedUseAuth.mockReturnValue({
+        accessToken: "token-a",
+        requestNewAccessToken,
+      } as never);
+      stubAxiosAdapter(axiosPrivate, stubRefreshableAdapter());
+
+      const hooks = [1, 2, 3, 4].map(() => renderHook(() => useAxiosPrivate()));
+      await axiosPrivate.get("/x");
+
+      expect(requestNewAccessToken).toHaveBeenCalledTimes(1);
+      hooks.forEach((hook) => hook.unmount());
+    });
+  });
 });

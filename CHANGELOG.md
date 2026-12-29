@@ -19,6 +19,14 @@ describe how the `@agora-sdk/*` packages diverge from upstream. See
   `bugs` fields of all five `package.json` files, the README, CONTRIBUTING, SYNCING and CLAUDE
   docs, this file's links, and the hint in `scripts/release.sh`. The old URLs still redirect.
 
+### Fixed
+
+- **`useAxiosPrivate()` puts one interceptor pair on the shared client, not one per mount**
+  (an upstream bug fix we carry — divergence #9, see SYNCING.md). Most hooks call it, so a list
+  of 20 items with a reaction hook each stacked 40 pairs, all run on every request and every
+  failure, though only the first did any work. The pair is now installed by the first mount
+  and removed by the last, and always sends the newest token. No API change.
+
 ## [2.1.0] - 2026-12-29
 
 ### Upstream sync — v7.13.5

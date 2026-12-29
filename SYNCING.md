@@ -201,7 +201,7 @@ upstream's improvements painless.
    **Don't drop the interceptors when merging upstream** — upstream will keep assuming public reads,
    and nothing in their code will look wrong. The failure mode is silent: reads simply 401.
 
-9. **Upstream bug fixes we carry** — hand edits in 12 upstream files plus 1 new file, each marked
+9. **Upstream bug fixes we carry** — hand edits in 13 upstream files plus 1 new file, each marked
    with a `Modified from the original @replyke/core source.` header (`entityListsApi.ts` already
    had one, extended; the new file carries a "New in the Agora fork" note). These are generic bugs
    in upstream itself, not Agora behavior: every one is an **upstream-PR candidate**, and each
@@ -245,6 +245,15 @@ upstream's improvements painless.
        `loadFailed` state, a `firstPageFailed` action and a selector; the actions hook dispatches
        it on failure; `useAppNotifications` returns `loadFailed` and catches the rejection in its
        initial-load effect.
+   - **Request interceptors** (1 file, already diverged under #3):
+     - `core/src/config/useAxiosPrivate.ts`: one interceptor pair on the shared `axiosPrivate`
+       client for any number of mounts. Upstream adds a pair per mount, and most hooks call this
+       one, so a screen of list items stacked dozens of pairs that every request and every
+       failure ran through; only the first did anything. The pair is installed by the first
+       mount and ejected by the last, and reads the token and the refresher from a module-level
+       `latest` record that every mount keeps current. The interceptor bodies are upstream's
+       (plus the 401 rule of #3), moved out of the effect into `install()` — on a sync, take
+       upstream's changes to the bodies and keep the mount counting around them.
 10. **External sign-in status** — hand edits in 3 files (`authThunks.ts` and `useAuth.ts` already
     carried headers from #3, extended; `authSlice.ts` newly marked):
     - `core/src/store/slices/authSlice.ts`: new `externalAuthStatus`
