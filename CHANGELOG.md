@@ -11,6 +11,8 @@ describe how the `@agora-sdk/*` packages diverge from upstream. See
 
 ## [Unreleased]
 
+## [2.1.1] - 2026-12-29
+
 ### Changed
 
 - **GitHub references point at the `agora-oss-org` organisation**, where the repos now live:
@@ -541,7 +543,8 @@ are folded in here).
   server) is replayed and the server's reuse-detection revokes the token family.
   Clears on a storage reset. Not patched, to keep the fork cleanly mergeable upstream.
 
-[Unreleased]: https://github.com/agora-oss-org/agora-sdk/compare/v2.1.0...agora
+[Unreleased]: https://github.com/agora-oss-org/agora-sdk/compare/v2.1.1...agora
+[2.1.1]: https://github.com/agora-oss-org/agora-sdk/compare/v2.1.0...v2.1.1
 [2.1.0]: https://github.com/agora-oss-org/agora-sdk/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/agora-oss-org/agora-sdk/compare/v1.8.0...v2.0.0
 [1.8.0]: https://github.com/agora-oss-org/agora-sdk/compare/v1.7.0...v1.8.0
