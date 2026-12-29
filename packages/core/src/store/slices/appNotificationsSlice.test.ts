@@ -42,6 +42,7 @@ const initial: AppNotificationsState = {
   unreadCount: 0,
   loading: false,
   hasMore: true,
+  loadFailed: false,
   page: 1,
   limit: 10,
   notificationTemplates: undefined,

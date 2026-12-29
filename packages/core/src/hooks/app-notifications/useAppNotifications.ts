@@ -1,3 +1,7 @@
+// Modified from the original @replyke/core source.
+// Modifications Copyright 2026 Jenova Marie — returns `loadFailed`, and a failed first page is no
+// longer an unhandled promise rejection (divergence #9).
+// Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 import { useEffect, useMemo } from "react";
 import { useReplykeDispatch, useReplykeSelector } from "../../store/hooks";
 
@@ -8,6 +12,7 @@ import {
   selectUnreadCount,
   selectAppNotificationsLoading,
   selectAppNotificationsHasMore,
+  selectAppNotificationsLoadFailed,
   selectAppNotificationsPage,
   selectCurrentProjectId,
 } from "../../store/slices/appNotificationsSlice";
@@ -27,6 +32,8 @@ export interface UseAppNotificationsValues {
   unreadAppNotificationsCount: number;
   loading: boolean;
   hasMore: boolean;
+  /** True when the last load of the first page failed (a failed load is not an empty inbox). */
+  loadFailed: boolean;
   loadMore: () => void;
   markNotificationAsRead: ({ notificationId }: { notificationId: string }) => Promise<void>;
   markAllNotificationsAsRead: () => Promise<void>;
@@ -52,6 +59,7 @@ function useAppNotifications({
   const unreadAppNotificationsCount = useReplykeSelector(selectUnreadCount);
   const loading = useReplykeSelector(selectAppNotificationsLoading);
   const hasMore = useReplykeSelector(selectAppNotificationsHasMore);
+  const loadFailed = useReplykeSelector(selectAppNotificationsLoadFailed);
   const currentPage = useReplykeSelector(selectAppNotificationsPage);
   const currentProjectId = useReplykeSelector(selectCurrentProjectId);
 
@@ -86,7 +94,9 @@ function useAppNotifications({
   // Reset and fetch initial notifications when dependencies change
   useEffect(() => {
     if (projectId && user) {
-      resetAppNotifications();
+      // The failure is already logged and recorded as `loadFailed`; without the catch it
+      // was also an unhandled promise rejection.
+      resetAppNotifications().catch(() => undefined);
     }
   }, [resetAppNotifications, projectId, user]);
 
@@ -111,6 +121,7 @@ function useAppNotifications({
       unreadAppNotificationsCount,
       loading,
       hasMore,
+      loadFailed,
       loadMore,
       markNotificationAsRead,
       markAllNotificationsAsRead,
@@ -121,6 +132,7 @@ function useAppNotifications({
       unreadAppNotificationsCount,
       loading,
       hasMore,
+      loadFailed,
       loadMore,
       markNotificationAsRead,
       markAllNotificationsAsRead,

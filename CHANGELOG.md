@@ -12,6 +12,9 @@ describe how the `@agora-sdk/*` packages diverge from upstream. See
 ## [Unreleased]
 
 ### Added
+
+- **`useAppNotifications()` returns `loadFailed`**: true when the first page failed to load, so a
+  screen can tell a failure from an empty inbox (part of the fix below — divergence #9).
 - **`useAuth()` reports how an external sign-in went: `externalAuthStatus` and
   `externalAuthError`.** A `signedToken` the server refused used to leave no trace: the verify
   request failed silently, `initialized` stayed true and there was no user, so an app could
@@ -62,6 +65,8 @@ describe how the `@agora-sdk/*` packages diverge from upstream. See
 - **`useEntityList().createEntity` now takes `mentions`.** The standalone `useCreateEntity`
   already did; the list's version dropped them, so a post created through a list could not
   notify anyone.
+- **`useAppNotifications`: a failed first page left `loading` true for good** and raised an
+  unhandled promise rejection. It now stops loading and sets `loadFailed`. (Divergence #9.)
 - **`@agora-sdk/expo` and `@agora-sdk/react-native`: the root provider now takes `baseUrl`**
   (divergence #1). Their `ReplykeProvider` / `AgoraProvider` overrides accepted only `projectId`,
   `signedToken` and `children` and never forwarded a base URL to core, and there is no public

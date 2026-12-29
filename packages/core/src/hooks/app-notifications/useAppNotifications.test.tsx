@@ -66,6 +66,26 @@ describe("useAppNotifications", () => {
     expect(result.current.hasMore).toBe(false);
   });
 
+  it("reports a failed first page as loadFailed and stops loading", async () => {
+    fetchHandle.fetchMock.mockImplementation(async () => jsonResponse({}, 500));
+    const { result, store } = renderHookWithStore(() => useAppNotifications(), {
+      projectId: "test-project",
+    });
+    act(() => store.dispatch(setUser(makeAuthUser())));
+
+    await waitFor(() => expect(result.current.loadFailed).toBe(true));
+    expect(result.current.loading).toBe(false);
+    expect(result.current.appNotifications).toHaveLength(0);
+
+    // A later success clears it.
+    fetchHandle.fetchMock.mockImplementation(async (...args: unknown[]) => defaultResponder(...args));
+    await act(async () => {
+      await result.current.resetAppNotifications();
+    });
+    expect(result.current.loadFailed).toBe(false);
+    expect(result.current.appNotifications).toHaveLength(1);
+  });
+
   it("does not fetch anything while there is no user", async () => {
     renderHookWithStore(() => useAppNotifications(), { projectId: "test-project" });
 

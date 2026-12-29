@@ -1,3 +1,7 @@
+// Modified from the original @replyke/core source.
+// Modifications Copyright 2026 Jenova Marie — `loadFailed` state, the `firstPageFailed` action and
+// its selector (divergence #9).
+// Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 import { createSlice, PayloadAction } from "@reduxjs/toolkit";
 import type { UnifiedAppNotification, NotificationTemplates } from "../../interfaces/models/AppNotification";
 import type { ReplykeState } from '../replykeReducers';
@@ -11,6 +15,9 @@ export interface AppNotificationsState {
   // UI state
   loading: boolean;
   hasMore: boolean;
+  // True when the last load of the first page failed. Without it a failed load and an
+  // empty inbox look the same to a screen. Cleared when a load starts or succeeds.
+  loadFailed: boolean;
   
   // Pagination
   page: number;
@@ -29,6 +36,7 @@ const initialState: AppNotificationsState = {
   unreadCount: 0,
   loading: false,
   hasMore: true,
+  loadFailed: false,
   page: 1,
   limit: 10,
   notificationTemplates: undefined,
@@ -61,6 +69,7 @@ export const appNotificationsSlice = createSlice({
       state.page = 1;
       state.hasMore = true;
       state.loading = false;
+      state.loadFailed = false;
     },
 
     // Load more notifications (increment page)
@@ -92,6 +101,13 @@ export const appNotificationsSlice = createSlice({
       state.hasMore = hasMore;
 
       state.loading = false;
+      if (isFirstPage) state.loadFailed = false;
+    },
+
+    // The first page failed to load: stop the spinner and say so.
+    firstPageFailed: (state) => {
+      state.loading = false;
+      state.loadFailed = true;
     },
 
     // Mark notification as read locally (optimistic update)
@@ -140,6 +156,7 @@ export const {
   markAllAsReadLocally,
   setUnreadCount,
   handleError,
+  firstPageFailed,
 } = appNotificationsSlice.actions;
 
 // Export reducer
@@ -154,6 +171,9 @@ export const selectUnreadCount = (state: { replyke: ReplykeState }) =>
 
 export const selectAppNotificationsLoading = (state: { replyke: ReplykeState }) =>
   state.replyke.appNotifications.loading;
+
+export const selectAppNotificationsLoadFailed = (state: { replyke: ReplykeState }) =>
+  state.replyke.appNotifications.loadFailed;
 
 export const selectAppNotificationsHasMore = (state: { replyke: ReplykeState }) =>
   state.replyke.appNotifications.hasMore;

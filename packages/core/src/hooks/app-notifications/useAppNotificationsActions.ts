@@ -1,3 +1,7 @@
+// Modified from the original @replyke/core source.
+// Modifications Copyright 2026 Jenova Marie — a failed first page stops `loading` and is recorded
+// as `loadFailed` (divergence #9).
+// Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 import { useCallback } from "react";
 import { useReplykeDispatch, useReplykeSelector } from "../../store/hooks";
 import {
@@ -8,6 +12,7 @@ import {
   markAsReadLocally,
   markAllAsReadLocally,
   setUnreadCount,
+  firstPageFailed,
   selectCurrentProjectId,
   selectAppNotificationsPage,
   selectAppNotificationsLimit,
@@ -117,6 +122,9 @@ export function useAppNotificationsActions(): UseAppNotificationsActionsValues {
         );
       }
     } catch (error) {
+      // Stop the spinner and record the failure. Before this, `loading` stayed true for
+      // good after a failed first page, and the failure looked like an endless load.
+      dispatch(firstPageFailed());
       handleError(error, "Failed to refresh notifications:");
       throw error;
     }
