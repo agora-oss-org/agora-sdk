@@ -1,5 +1,6 @@
 // Modified from the original @replyke/core source.
-// Modifications Copyright 2026 Jenova Marie — createEntity forwards `mentions` (divergence #9).
+// Modifications Copyright 2026 Jenova Marie — createEntity forwards `mentions`, and sends
+// `images` / `files` through useCreateEntity's multipart request (divergence #9).
 // Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 import { useCallback } from "react";
 import { useReplykeDispatch } from "../../store/hooks";
@@ -15,7 +16,11 @@ import {
   useLazyFetchEntitiesQuery,
   useCreateEntityMutation,
   useDeleteEntityMutation,
+  entityListsApi,
 } from "../../store/api/entityListsApi";
+import useCreateEntity, {
+  type CreateEntityProps,
+} from "../entities/useCreateEntity";
 import { handleError as handleErrorUtil } from "../../utils/handleError";
 import useProject from "../projects/useProject";
 import type { Entity, EntityIncludeParam } from "../../interfaces/models/Entity";
@@ -84,6 +89,10 @@ interface CreateEntityOptions {
   sourceId?: string | null;
   spaceId?: string | null;
   insertPosition?: "first" | "last";
+  /** Agora: images to upload with the entity, as `useCreateEntity` takes them. */
+  images?: CreateEntityProps["images"];
+  /** Agora: files to upload with the entity, as `useCreateEntity` takes them. */
+  files?: CreateEntityProps["files"];
 }
 
 interface DeleteEntityOptions {
@@ -110,6 +119,8 @@ export function useEntityListActions(): UseEntityListActionsValues {
   const [triggerFetchEntities] = useLazyFetchEntitiesQuery();
   const [createEntityMutation] = useCreateEntityMutation();
   const [deleteEntityMutation] = useDeleteEntityMutation();
+  // Agora: the one place that builds the multipart create request.
+  const createEntityWithUploads = useCreateEntity();
 
   // Fetch entities action
   const fetchEntities = useCallback(
@@ -203,6 +214,31 @@ export function useEntityListActions(): UseEntityListActionsValues {
       }
 
       try {
+        // Agora: uploads cannot go through the JSON mutation. useCreateEntity sends them
+        // (on the axios client, where an upload has no default timeout); the tags the
+        // mutation would invalidate are invalidated here.
+        const hasUploads =
+          (options.images?.files.length ?? 0) > 0 ||
+          (options.files?.files.length ?? 0) > 0;
+        if (hasUploads) {
+          const { insertPosition, sourceId, spaceId, ...rest } = options;
+          const created = await createEntityWithUploads({
+            ...rest,
+            sourceId: sourceId ?? undefined,
+            spaceId: spaceId ?? undefined,
+          });
+          dispatch(
+            entityListsApi.util.invalidateTags([
+              { type: "Entity", id: `${projectId}-${sourceId || "all"}-${spaceId || "no-space"}-LIST` },
+              ...(sourceId
+                ? [{ type: "Entity" as const, id: `${projectId}-all-no-space-LIST` }]
+                : []),
+            ])
+          );
+          dispatch(addEntity({ listId, entity: created, insertPosition }));
+          return created;
+        }
+
         const newEntity = await createEntityMutation({
           projectId,
           foreignId: options.foreignId,
@@ -232,7 +268,7 @@ export function useEntityListActions(): UseEntityListActionsValues {
         throw err;
       }
     },
-    [dispatch, projectId, createEntityMutation]
+    [dispatch, projectId, createEntityMutation, createEntityWithUploads]
   );
 
   // Delete entity action

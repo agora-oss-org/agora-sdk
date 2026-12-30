@@ -35,6 +35,12 @@ Changes asked for by the first app Chat tab
   `useConversationMembers`: `false` reads no member list.
 - `useResyncChatMessages()` and the `reconcileMessages` action, which the provider uses after
   a reconnect.
+- **Pictures on a post created through an entity list.** `useEntityList().createEntity` and
+  `useEntityListActions().createEntity` take `images` and `files`, as `useCreateEntity` does.
+  With either, the entity is created by the same multipart request `useCreateEntity` sends,
+  and the entity that comes back, `files` included, is the one put in the list. Without them
+  the request is the JSON one it was. The upload has no default timeout (#11). Asked for in
+  `docs/superpowers/specs/2026-12-30-post-images-sdk-changes.md` (divergence #9).
 
 ### Fixed
 

@@ -237,6 +237,17 @@ upstream's improvements painless.
      - `core/src/hooks/entity-lists/useEntityList.ts`, `useEntityListActions.ts` and
        `core/src/store/api/entityListsApi.ts`: the list's `createEntity` forwards `mentions`, as
        the standalone `useCreateEntity` already does.
+   - **Uploads on a list's create** (2 files, both already diverged just above):
+     - `core/src/hooks/entity-lists/useEntityListActions.ts` and `useEntityList.ts`: the
+       list's `createEntity` takes `images` and `files`, as the standalone `useCreateEntity`
+       does. Upstream's list create is a JSON mutation and drops them, so a post with pictures
+       could not be put in a list. When either holds a file, `useEntityListActions` calls
+       `useCreateEntity` (untouched, so the multipart form is built in one place), invalidates
+       the tags the mutation would have, and adds the returned entity to the list. Without
+       uploads it is the JSON mutation as before. The upload goes through the axios client,
+       so it has no default timeout (#11). Asked for in
+       `docs/superpowers/specs/2026-12-30-post-images-sdk-changes.md`; tests in
+       `useEntityListActions.agora.test.tsx`.
    - **Notifications** (3 files):
      - `core/src/hooks/app-notifications/useAppNotificationsActions.ts`,
        `core/src/store/slices/appNotificationsSlice.ts` and

@@ -1,5 +1,6 @@
 // Modified from the original @replyke/core source.
-// Modifications Copyright 2026 Jenova Marie — createEntity forwards `mentions` (divergence #9).
+// Modifications Copyright 2026 Jenova Marie — createEntity forwards `mentions`, `images` and
+// `files` (divergence #9).
 // Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useReplykeDispatch, useReplykeSelector } from "../../store/hooks";
@@ -28,6 +29,7 @@ import useEntityListActions from "./useEntityListActions";
 
 import { Entity } from "../../interfaces/models/Entity";
 import type { Mention } from "../../interfaces/models/Mention";
+import type { CreateEntityProps } from "../entities/useCreateEntity";
 import { EntityListSortByOptions, SortByReaction, SortDirection, SortType } from "../../interfaces/EntityListSortByOptions";
 import { LocationFilters } from "../../interfaces/entity-filters/LocationFilters";
 import { TimeFrame } from "../../interfaces/TimeFrame";
@@ -58,6 +60,10 @@ export interface EntityListCreateEntityProps {
   };
   metadata?: Record<string, any>;
   insertPosition?: "first" | "last";
+  /** Agora: images to upload with the entity. The created entity carries them in `files`. */
+  images?: CreateEntityProps["images"];
+  /** Agora: files to upload with the entity. */
+  files?: CreateEntityProps["files"];
 }
 
 export interface EntityListDeleteEntityProps {

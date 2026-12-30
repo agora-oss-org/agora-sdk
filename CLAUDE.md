@@ -86,7 +86,8 @@ full detail is in [SYNCING.md](SYNCING.md); contributor-facing rules are in [CON
    `updateComment` updates the tree and resolves to the comment; deleted replies are blanked in
    the parent's `replies` too (`helpers/markCommentAsDeletedInTree.ts`,
    `removeCommentFromTree.ts`, new `updateCommentInTree.ts`). Mentions: four `useUserMentions`
-   fixes, and `useEntityList().createEntity` forwards `mentions`. Notifications: a failed first page
+   fixes, and `useEntityList().createEntity` forwards `mentions`, and `images` / `files` (sent
+   through `useCreateEntity`'s multipart request). Notifications: a failed first page
    stops `loading` and sets `loadFailed` on `useAppNotifications`. Request interceptors:
    `useAxiosPrivate` installs one pair for all mounts instead of one per mount. Chat:
    `ChatProvider` refreshes the token once and reconnects after a refused handshake
