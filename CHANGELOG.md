@@ -11,6 +11,15 @@ describe how the `@agora-sdk/*` packages diverge from upstream. See
 
 ## [Unreleased]
 
+### Added
+
+- **A ninth reaction, `hug`** (divergence #15, see SYNCING.md;
+  `docs/superpowers/specs/2026-12-30-hug-reaction-sdk-changes.md`). `ReactionType` and
+  `SortByReaction` accept `"hug"`, and `ReactionCounts` gains an optional `hug` count. Needs an
+  Agora server that knows the reaction; an older one refuses it and does not send the count,
+  so read it as `counts.hug ?? 0`. The optimistic comment built by `createComment` counts a
+  `hug` auto-reaction.
+
 ## [2.3.0] - 2026-12-30
 
 Changes asked for by the first app Chat tab

@@ -14,7 +14,7 @@ upstream's improvements painless.
 | **`main`** | mirrors `upstream/main` verbatim — **keep upstream's names (now `@sublay/*`, formerly `@replyke/*`), no edits** |
 | **`agora`** | our working branch — `@agora-sdk/*` scope + the base-URL repoint. Pushed to `origin` + `github`. |
 
-## What diverges from upstream (fourteen things)
+## What diverges from upstream (fifteen things)
 
 1. **Base-URL repoint** — committed code on `agora`, 4 files:
    `core/src/utils/env.ts` (`getApiBaseUrl()` default), `core/src/config/axios.ts`
@@ -423,6 +423,21 @@ upstream's improvements painless.
 
     Additive, and Agora-only: upstream's server has neither the field nor the route.
 
+15. **The `hug` reaction** — 3 files (`interfaces/models/Reaction.ts` newly headed; the other
+    two already diverged, headers extended). The Agora server accepts a ninth reaction type,
+    `hug` (+2 reputation and ranking weight 2, as `love`); upstream's set is the fixed eight.
+    - `core/src/interfaces/models/Reaction.ts`: `"hug"` in `ReactionType`, and `hug?: number`
+      in `ReactionCounts`. The count is **optional** on purpose: an Agora server older than
+      the reaction does not send the key (read `counts.hug ?? 0`), and a required key would
+      break every eight-key literal, upstream's own tests included.
+    - `core/src/interfaces/EntityListSortByOptions.ts`: `"hug"` in `SortByReaction`.
+    - `core/src/hooks/comments/useCommentSectionData.tsx`: the optimistic comment's counts
+      carry `hug`.
+
+    `useReactionToggle` needed no change: it already reads a missing count as 0. Upstream's
+    unbuilt `packages/js` and `packages/node` keep their eight-type copies (they stay
+    byte-identical to upstream). Additive, and Agora-only.
+
 ### Previously diverged, now dissolved into upstream
 
 These were tracked divergences that upstream later implemented independently; on the sync that
@@ -537,7 +552,7 @@ the three app-notification files, #12 is a new file plus export lines, and #13 a
 space files (`useSpaceData.tsx` most of all). #9's chat fixes are additions inside
 `chat-context.tsx` (already on the surface) plus eight chat files, of which
 `useFetchSpaceConversation.tsx` is restructured and `conversation-context.tsx` has the most
-added to it; #14 is a new file plus export lines.
+added to it; #14 is a new file plus export lines, and #15 adds `Reaction.ts` (a few lines).
 
 Each sync may also require adapting a handful of merged-in upstream **test fixtures** — because
 agora runs `tsc` over tests (upstream uses vitest/esbuild, which skips typechecking) and because

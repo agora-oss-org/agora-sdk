@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Agora is a fork of [replyke/monorepo](https://github.com/replyke/monorepo), rescoped to
 `@agora-sdk/*` and repointed at an [Agora server](https://github.com/agora-oss-org/agora-server). The
 fork's entire value is that its divergence from upstream is **tiny and documented**, which keeps
-upstream merges cheap. Before editing, understand the branch model and the fourteen divergences —
+upstream merges cheap. Before editing, understand the branch model and the fifteen divergences —
 full detail is in [SYNCING.md](SYNCING.md); contributor-facing rules are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 **Branches:**
@@ -17,7 +17,7 @@ full detail is in [SYNCING.md](SYNCING.md); contributor-facing rules are in [CON
 | `main` | Mirrors `upstream/main` **verbatim** — original `@replyke/*` names, **no edits**. Never commit fork work here. |
 | `agora` | The working branch and repo default. `@agora-sdk/*` scope + the Agora changes. All work and PRs land here. |
 
-**The only things that diverge from upstream — keep edits within these, don't add new fork points (fourteen total):**
+**The only things that diverge from upstream — keep edits within these, don't add new fork points (fifteen total):**
 
 1. **Base-URL repoint** (4 files: `core/src/utils/env.ts`, `core/src/config/axios.ts`,
    `core/src/context/chat-context.tsx`, `core/src/hooks/auth/oauthCore.ts` — the OAuth helper
@@ -124,6 +124,11 @@ full detail is in [SYNCING.md](SYNCING.md); contributor-facing rules are in [CON
     `hooks/reports/index.ts` and `core/src/index.ts`): downloads one file of a reported chat
     message as a `Blob` from `GET /reports/:id/files/:fileId`; `ReportWithFiles` types the
     `files` the Agora server adds to a moderated report. Additive. See SYNCING.md #14.
+15. **The `hug` reaction** (3 files — `interfaces/models/Reaction.ts`,
+    `interfaces/EntityListSortByOptions.ts`, `hooks/comments/useCommentSectionData.tsx`): the
+    Agora server accepts a ninth reaction type, `hug`. `ReactionCounts.hug` is **optional**
+    (an older server does not send it; a required key would break upstream's eight-key test
+    literals). Upstream's unbuilt `js` / `node` copies are not touched. See SYNCING.md #15.
 
 A bug fix in a stock upstream file **is** a new fork point: give the file the header, record it under
 SYNCING.md #9 (or a new number if it is not an upstream bug), and tag its CHANGELOG bullet.

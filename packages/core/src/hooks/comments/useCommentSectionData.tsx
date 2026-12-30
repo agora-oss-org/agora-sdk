@@ -1,7 +1,7 @@
 // Modified from the original @replyke/core source.
 // Modifications Copyright 2026 Jenova Marie — updateComment puts the edit into the tree and
 // resolves to the updated comment; commentTooShortCallback is optional at the call site
-// (divergence #9).
+// (divergence #9); the optimistic comment counts the "hug" reaction (divergence #15).
 // Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Comment, GifData } from "../../interfaces/models/Comment";
@@ -301,6 +301,7 @@ function useCommentSectionData(
           sad: autoReaction === "sad" ? 1 : 0,
           angry: autoReaction === "angry" ? 1 : 0,
           funny: autoReaction === "funny" ? 1 : 0,
+          hug: autoReaction === "hug" ? 1 : 0,
         },
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),

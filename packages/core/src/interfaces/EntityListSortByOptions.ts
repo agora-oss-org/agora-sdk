@@ -1,12 +1,12 @@
 // Modified from the original @replyke/core source.
 // Modifications Copyright 2026 Jenova Marie — widened EntityListSortByOptions with the Agora
-// ranking algorithms (decay, gravity, wilson, bayesian).
+// ranking algorithms (decay, gravity, wilson, bayesian); sort by the "hug" reaction (divergence #15).
 // Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 export type SortDirection = "asc" | "desc";
 
 export type SortType = "auto" | "numeric" | "text" | "boolean" | "timestamp";
 
-export type SortByReaction = "upvote" | "downvote" | "like" | "love" | "wow" | "sad" | "angry" | "funny";
+export type SortByReaction = "upvote" | "downvote" | "like" | "love" | "wow" | "sad" | "angry" | "funny" | "hug";
 
 /**
  * @deprecated Use `"createdAt"` instead. `"new"` is a directional alias kept for

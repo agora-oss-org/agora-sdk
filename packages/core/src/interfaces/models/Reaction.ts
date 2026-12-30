@@ -1,6 +1,10 @@
+// Modified from the original @replyke/core source.
+// Modifications Copyright 2026 Jenova Marie — a ninth reaction type, "hug", which the Agora
+// server accepts (divergence #15).
+// Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 import { User } from "./User";
 
-// 8 reaction types with specific reputation impacts
+// 8 reaction types with specific reputation impacts, plus Agora's "hug"
 export type ReactionType =
   | "upvote"    // +1 reputation
   | "downvote"  // -1 reputation
@@ -9,7 +13,8 @@ export type ReactionType =
   | "wow"       // +1 reputation
   | "sad"       // 0 reputation
   | "angry"     // 0 reputation
-  | "funny";    // +1 reputation
+  | "funny"     // +1 reputation
+  | "hug";      // +2 reputation (Agora only)
 
 // Reaction counts object stored as JSONB on Entity/Comment
 export interface ReactionCounts {
@@ -21,6 +26,9 @@ export interface ReactionCounts {
   sad: number;
   angry: number;
   funny: number;
+  // Agora only. Optional because an Agora server older than the hug reaction does not send
+  // the key: read it as `counts.hug ?? 0`.
+  hug?: number;
 }
 
 // Individual Reaction record from the Reactions table
