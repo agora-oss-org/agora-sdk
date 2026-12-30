@@ -103,3 +103,39 @@ server side of each item, with file and line, is in agora-server on that branch:
   multi-device `addMember` must send one request per device owner.
 - **Typing needs `join:secure-conversation` first** and an active member row.
 - Still open on the server: a removed member's socket stays in the room until it disconnects.
+
+## Added 2026-12-30, after the server's inbox change
+
+Read against v2.2.0 (`dfd3bccf`), not run. The server half of item 7 is built on agora-server
+branch `fix/inbox-delete-event` (not merged or deployed when this was written): when a hidden
+message may be the one an inbox row shows (fewer than 5 newer top-level messages), the server
+also sends `message:deleted` or `message:removed` to each member's own room, same payload as
+the conversation room gets, to members who still have access. It can arrive for a message
+the row is not showing, so a client matches on `messageId` and ignores the rest.
+
+What that leaves here:
+
+10. **`message:removed` never touches the inbox row.**
+    The handler in `packages/core/src/context/chat-context.tsx` updates the message in an open
+    conversation and leaves the preview's `lastMessage` alone, so a moderator-removed
+    message's words stay in an open inbox until a refetch, even with the server change. After
+    a removal the server's inbox answers with the previous visible message, so the handler
+    should refetch that row's preview (or blank it), for a row whose `lastMessage.id` matches.
+
+11. **A quote of a deleted message keeps the quoted words.**
+    `message:deleted` blanks the message itself, never a `quotedMessage` or `parentMessage`
+    copy of it held by another message or by an inbox row's `lastMessage`. The server already
+    serves those blank on the next read. The handlers for `message:deleted` and
+    `message:removed` should also blank any loaded message, and any preview `lastMessage`,
+    whose `quotedMessage.id` or `parentMessage.id` is the hidden one. If the SDK would rather
+    be told, say so and the server can emit for those too.
+
+12. **`message:created` can arrive after the delete event of the same message** (a send
+    racing a delete, a short window; open on the server). A handler that inserts on
+    `message:created` without checking would bring the words back. Worth a guard: ignore, or
+    blank, a created message whose id was hidden a moment ago, until the server closes it.
+
+13. **An edit does not reach an open inbox.** `message:updated` goes to the conversation's
+    room only, so an inbox row keeps an edited newest message's old words until a refetch.
+    Stale text, not a broken delete promise; the server would have to send new words to
+    members' own rooms. Left as is unless you want it.
