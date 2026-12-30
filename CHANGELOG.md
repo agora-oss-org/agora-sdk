@@ -11,9 +11,11 @@ describe how the `@agora-sdk/*` packages diverge from upstream. See
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-30
+
 Changes asked for by the first app Chat tab
-(`docs/superpowers/specs/2026-12-30-chat-tab-sdk-changes.md`). Upstream bug fixes we carry
-(divergence #9, see SYNCING.md).
+(`docs/superpowers/specs/2026-12-30-chat-tab-sdk-changes.md`), and pictures on a post created
+through an entity list. Upstream bug fixes we carry (divergence #9, see SYNCING.md).
 
 ### Added
 
@@ -643,7 +645,8 @@ are folded in here).
   server) is replayed and the server's reuse-detection revokes the token family.
   Clears on a storage reset. Not patched, to keep the fork cleanly mergeable upstream.
 
-[Unreleased]: https://github.com/agora-oss-org/agora-sdk/compare/v2.2.1...agora
+[Unreleased]: https://github.com/agora-oss-org/agora-sdk/compare/v2.3.0...agora
+[2.3.0]: https://github.com/agora-oss-org/agora-sdk/compare/v2.2.1...v2.3.0
 [2.2.1]: https://github.com/agora-oss-org/agora-sdk/compare/v2.2.0...v2.2.1
 [2.2.0]: https://github.com/agora-oss-org/agora-sdk/compare/v2.1.1...v2.2.0
 [2.1.1]: https://github.com/agora-oss-org/agora-sdk/compare/v2.1.0...v2.1.1
