@@ -1,3 +1,7 @@
+// Modified from the original @replyke/core source.
+// Modifications Copyright 2026 Jenova Marie — createGroup inserts the new group through
+// insertConversationPreview, so it is not listed twice (divergence #9).
+// Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 import { useCallback, useEffect, useRef } from "react";
 import { useReplykeDispatch, useReplykeSelector } from "../../../store/hooks";
 import {
@@ -6,6 +10,7 @@ import {
   selectConversationListLoading,
   selectSocketConnected,
   setConversationList,
+  insertConversationPreview,
   setConversationListLoading,
   setConversationListHasMore,
 } from "../../../store/slices/chatSlice";
@@ -172,9 +177,9 @@ function useConversations({
 
       const conversation = response.data as ConversationPreview;
 
-      // Prepend to the current list so it appears immediately
-      const current = conversationsRef.current;
-      dispatch(setConversationList([conversation, ...current]));
+      // Agora: through the same reducer as the `conversation:created` event, which may
+      // arrive before this answer. Prepending here listed the group twice in that case.
+      dispatch(insertConversationPreview(conversation));
 
       return conversation;
     },

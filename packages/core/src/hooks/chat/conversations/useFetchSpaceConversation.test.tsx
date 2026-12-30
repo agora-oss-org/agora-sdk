@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from "vitest";
-import { waitFor } from "@testing-library/react";
+import { act, waitFor } from "@testing-library/react";
 
 import { renderHookWithAxios, resetAxiosMocks, makeConversation } from "../../../test-utils";
 import useFetchSpaceConversation from "./useFetchSpaceConversation";
@@ -48,5 +48,43 @@ describe("useFetchSpaceConversation", () => {
 
     expect(result.current.loading).toBe(false);
     expect(axiosPrivate.calls("get")).toHaveLength(0);
+  });
+
+  // Agora divergence (#9): a failed load is reported, and can be tried again.
+  it("reports a failed load with its HTTP status, and refetch recovers", async () => {
+    const conversation = makeConversation({ type: "space", spaceId: "space-1" });
+    const { result, axiosPrivate } = renderHookWithAxios(
+      () => useFetchSpaceConversation({ spaceId: "space-1" }),
+      {
+        beforeRender: ({ axiosPrivate }) =>
+          axiosPrivate.mockError("get", 503, { message: "Unavailable" }),
+      },
+    );
+    expect(result.current.loadFailed).toBe(false);
+
+    await waitFor(() => expect(result.current.loadFailed).toBe(true));
+    expect(result.current.errorStatus).toBe(503);
+    expect(result.current.loading).toBe(false);
+    expect(result.current.conversation).toBeNull();
+
+    axiosPrivate.mockResponse("get", conversation);
+    await act(async () => {
+      await result.current.refetch();
+    });
+
+    expect(result.current.conversation).toEqual(conversation);
+    expect(result.current.loadFailed).toBe(false);
+    expect(result.current.errorStatus).toBeNull();
+    expect(axiosPrivate.calls("get")).toHaveLength(2);
+  });
+
+  it("reports a failure with no response as loadFailed with no status", async () => {
+    const { result } = renderHookWithAxios(
+      () => useFetchSpaceConversation({ spaceId: "space-1" }),
+      { beforeRender: ({ axiosPrivate }) => axiosPrivate.mockNetworkError("get") },
+    );
+
+    await waitFor(() => expect(result.current.loadFailed).toBe(true));
+    expect(result.current.errorStatus).toBeNull();
   });
 });

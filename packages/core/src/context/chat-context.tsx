@@ -1,6 +1,11 @@
 // Modified from the original @replyke/core source.
 // Modifications Copyright 2026 Jenova Marie — repointed the hardcoded Replyke chat
 // socket origin to a self-hosted, Replyke-compatible Agora backend.
+// Upstream bug fixes we carry (divergence #9): a refused handshake refreshes the access
+// token once and connects again, and is reported (useChatConnection) when that
+// does not help; the chat state is emptied when the last provider unmounts;
+// conversation:created refetches the unread summary; message:deleted also blanks the
+// inbox row's lastMessage.
 // Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 
 import React, {
@@ -9,6 +14,7 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -33,7 +39,10 @@ import {
   setConversation,
   setUnreadSummary,
   selectConversationList,
+  resetChat,
 } from "../store/slices/chatSlice";
+import { getTokenRefresher } from "../config/runtime";
+import { refreshAccessToken } from "../config/refreshAccessToken";
 import useAxiosPrivate from "../config/useAxiosPrivate";
 import useFetchConversationPreview from "../hooks/chat/conversations/useFetchConversationPreview";
 import type { ChatMessage } from "../interfaces/models/ChatMessage";
@@ -52,6 +61,37 @@ export interface ChatContextValue {
   /** Called by ConversationProvider on unmount */
   unregisterActiveConversation: (id: string) => void;
 }
+
+// Agora: the state of the connection, kept in a context of its own so that
+// `ChatContextValue` stays upstream's (code that builds one by hand keeps compiling).
+export interface ChatConnectionValue {
+  connected: boolean;
+  /**
+   * Why the server refused the connection, once a token refresh did not help — the server's
+   * own word, such as "unauthorized" or "suspended". Null while connected, while connecting,
+   * and while socket.io is retrying a network failure by itself. When it is set the socket
+   * has stopped trying: call `reconnect()`.
+   */
+  connectionError: string | null;
+  /** Try to connect again after `connectionError`. Does nothing while connected. */
+  reconnect: () => void;
+}
+
+const ChatConnectionContext = createContext<ChatConnectionValue>({
+  connected: false,
+  connectionError: null,
+  reconnect: () => {},
+});
+
+/** Agora: the chat socket's connection state. Use inside a `ChatProvider`. */
+export function useChatConnection(): ChatConnectionValue {
+  return useContext(ChatConnectionContext);
+}
+
+// Agora: the chat state is one per store, not one per provider. Count the mounted providers
+// so that it is emptied when the last one goes, and not under a provider still on screen
+// (a navigation stack keeps the previous screen's provider mounted behind the new one).
+let mountedChatProviders = 0;
 
 export const ChatContext = createContext<ChatContextValue>({
   socket: null,
@@ -122,6 +162,11 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({ children }) => {
   // Socket state (tracked in React state so context consumers re-render when it changes)
   const [socketState, setSocketState] = useState<Socket<ServerToClientEvents, ClientToServerEvents> | null>(null);
   const [connected, setConnected] = useState(false);
+  // Agora: see `connectionError` on ChatConnectionValue.
+  const [connectionError, setConnectionError] = useState<string | null>(null);
+  // Agora: whether the one token refresh allowed per refusal has been spent. Cleared by a
+  // successful connect and by `reconnect()`.
+  const refusalRefreshSpent = useRef(false);
 
   // Mutable refs that don't need to trigger re-renders
   const socketRef = useRef<Socket<ServerToClientEvents, ClientToServerEvents> | null>(null);
@@ -308,6 +353,8 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({ children }) => {
     socket.on("connect", () => {
       setConnected(true);
       dispatch(setSocketConnected(true));
+      refusalRefreshSpent.current = false;
+      setConnectionError(null);
       // Reconnect reconciliation: on every connect *after* the first, the
       // socket has re-registered its rooms server-side; refetch the
       // authoritative unread summary to correct anything missed while down.
@@ -321,6 +368,39 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({ children }) => {
     socket.on("disconnect", () => {
       setConnected(false);
       dispatch(setSocketConnected(false));
+    });
+
+    // ── connect_error (Agora) ───────────────────────────────────────────────
+    // socket.io-client retries a network failure by itself (`socket.active` stays true),
+    // but stops for good when the server refuses the handshake — which is what an expired
+    // token on a phone that sat idle gets. Refresh the token once and connect again; if
+    // that does not help, report it and stop, so nothing loops.
+    socket.on("connect_error", (err) => {
+      if (socket.active) return;
+      const reason = err?.message || "refused";
+
+      if (refusalRefreshSpent.current) {
+        setConnectionError(reason);
+        return;
+      }
+      refusalRefreshSpent.current = true;
+      const refusedToken = prevTokenRef.current;
+
+      void refreshAccessToken(getTokenRefresher())
+        .catch(() => undefined)
+        .then((token) => {
+          if (socketRef.current !== socket) return; // torn down meanwhile
+          if (!token || token === refusedToken) {
+            setConnectionError(reason);
+            return;
+          }
+          // The token-refresh effect below reconnects when the store's token changes. If
+          // it has already run for this token, leave the connection to it.
+          if (prevTokenRef.current === token) return;
+          prevTokenRef.current = token;
+          (socket as any).auth = { token };
+          socket.connect();
+        });
     });
 
     // ── message:created ─────────────────────────────────────────────────────
@@ -385,6 +465,30 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({ children }) => {
             mentions: [],
             metadata: {},
             files: undefined,
+          })
+        );
+      }
+
+      // Agora: the inbox row shows this message as the conversation's last one — blank
+      // it there too, or the deleted words stay in the list until a refetch.
+      const preview = conversationListRef.current.find(
+        (c) => c.lastMessage?.id === payload.messageId
+      );
+      if (preview?.lastMessage) {
+        dispatch(
+          upsertConversationPreview({
+            conversationId: preview.id,
+            patch: {
+              lastMessage: {
+                ...preview.lastMessage,
+                userDeletedAt: payload.userDeletedAt,
+                content: null,
+                gif: null,
+                mentions: [],
+                metadata: {},
+                files: undefined,
+              },
+            },
           })
         );
       }
@@ -519,6 +623,9 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({ children }) => {
         const id = (preview as { id?: string } | null)?.id;
         if (id) void fetchAndInsertPreview(id);
       }
+      // Agora: someone added to a conversation that already has messages gets unread
+      // ones with it, and the insert leaves the totals alone by design.
+      scheduleUnreadSummaryRefetch();
     });
 
     // ── member:left (self) ──────────────────────────────────────────────────
@@ -546,6 +653,8 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({ children }) => {
       setSocketState(null);
       setConnected(false);
       dispatch(setSocketConnected(false));
+      refusalRefreshSpent.current = false;
+      setConnectionError(null);
 
       // Clear all pending typing timers
       Array.from(typingTimers.current.values()).forEach((convMap) => {
@@ -581,6 +690,29 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({ children }) => {
     socket.disconnect().connect();
   }, [accessToken]);
 
+  // ── Reconnect on request (Agora) ────────────────────────────────────────────
+  const reconnect = useCallback(() => {
+    const socket = socketRef.current;
+    if (!socket || socket.connected) return;
+    refusalRefreshSpent.current = false;
+    setConnectionError(null);
+    socket.connect();
+  }, []);
+
+  // ── Empty the chat state with the last provider (Agora) ─────────────────────
+  useEffect(() => {
+    mountedChatProviders += 1;
+    return () => {
+      mountedChatProviders -= 1;
+      if (mountedChatProviders === 0) dispatch(resetChat());
+    };
+  }, [dispatch]);
+
+  const connectionValue = useMemo(
+    () => ({ connected, connectionError, reconnect }),
+    [connected, connectionError, reconnect]
+  );
+
   return (
     <ChatContext.Provider
       value={{
@@ -590,7 +722,9 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({ children }) => {
         unregisterActiveConversation,
       }}
     >
-      {children}
+      <ChatConnectionContext.Provider value={connectionValue}>
+        {children}
+      </ChatConnectionContext.Provider>
     </ChatContext.Provider>
   );
 };

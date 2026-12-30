@@ -1,3 +1,6 @@
+// Modified from the original @replyke/core source.
+// Modifications Copyright 2026 Jenova Marie — adds the resetChat action (divergence #9).
+// Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 import { createSlice, PayloadAction } from "@reduxjs/toolkit";
 import { resetAccountScopedState } from "../actions";
 import type {
@@ -664,6 +667,12 @@ const chatSlice = createSlice({
     setSocketConnected(state, action: PayloadAction<boolean>) {
       state.socketConnected = action.payload;
     },
+
+    // Agora: empty the chat state. `ChatProvider` dispatches it when the last provider
+    // unmounts; an app can dispatch it too.
+    resetChat() {
+      return initialState;
+    },
   },
   extraReducers: (builder) => {
     // Every hand-rolled slice returns to its initial state on an account
@@ -700,6 +709,7 @@ export const {
   setThreadLoading,
   setTypingUsers,
   setSocketConnected,
+  resetChat,
 } = chatSlice.actions;
 
 export default chatSlice.reducer;

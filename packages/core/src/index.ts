@@ -3,6 +3,7 @@
 // additive Agora* aliases for the public API (divergence #7, see block at EOF).
 // Divergence #11: export setRequestTimeout / getRequestTimeout.
 // Divergence #12: export useUnreadAppNotificationsCount.
+// Divergence #9: export resetChat and useChatConnection. Divergence #14: export useFetchReportFile.
 // Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 
 // Helpers & Utilities
@@ -720,6 +721,10 @@ export {
   type HandleReportResponse,
   type HandleSpaceCommentReportParams,
   type HandleSpaceChatReportParams,
+  useFetchReportFile,
+  type ReportedFile,
+  type ReportWithFiles,
+  type FetchReportFileParams,
 } from "./hooks/reports";
 
 // -- general
@@ -1039,6 +1044,7 @@ export {
   setThreadLoading,
   setTypingUsers,
   setSocketConnected,
+  resetChat,
   selectConversation,
   selectConversationLoading,
   selectConversationList,
@@ -1074,3 +1080,9 @@ export {
   useReplykeDispatch as useAgoraDispatch,
   useReplykeSelector as useAgoraSelector,
 } from "./store/hooks";
+
+// ── Agora chat connection state (divergence #9) ──────────────────────────────
+export {
+  useChatConnection,
+  type ChatConnectionValue,
+} from "./context/chat-context";

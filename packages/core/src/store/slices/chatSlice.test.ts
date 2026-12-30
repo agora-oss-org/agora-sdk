@@ -4,6 +4,8 @@ import reducer, {
   insertConversationPreview,
   removeConversationPreview,
   updateGrants,
+  resetChat,
+  setUnreadSummary,
   type ChatState,
 } from "./chatSlice";
 import {
@@ -535,5 +537,19 @@ describe("chatSlice — updateGrants", () => {
     );
 
     expect(state.messages["conversation-1"].items[0].grants).toBeUndefined();
+  });
+});
+
+// Agora divergence (#9).
+describe("chatSlice — resetChat", () => {
+  it("returns the chat state to its initial value", () => {
+    const initial = reducer(undefined, { type: "@@init" });
+    const filled = reducer(
+      reducer(initial, insertConversationPreview(makeConversationPreview({ id: "c1" }))),
+      setUnreadSummary({ totalUnread: 3, unreadConversationCount: 1 }),
+    );
+    expect(filled).not.toEqual(initial);
+
+    expect(reducer(filled, resetChat())).toEqual(initial);
   });
 });

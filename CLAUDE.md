@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Agora is a fork of [replyke/monorepo](https://github.com/replyke/monorepo), rescoped to
 `@agora-sdk/*` and repointed at an [Agora server](https://github.com/agora-oss-org/agora-server). The
 fork's entire value is that its divergence from upstream is **tiny and documented**, which keeps
-upstream merges cheap. Before editing, understand the branch model and the thirteen divergences —
+upstream merges cheap. Before editing, understand the branch model and the fourteen divergences —
 full detail is in [SYNCING.md](SYNCING.md); contributor-facing rules are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 **Branches:**
@@ -17,7 +17,7 @@ full detail is in [SYNCING.md](SYNCING.md); contributor-facing rules are in [CON
 | `main` | Mirrors `upstream/main` **verbatim** — original `@replyke/*` names, **no edits**. Never commit fork work here. |
 | `agora` | The working branch and repo default. `@agora-sdk/*` scope + the Agora changes. All work and PRs land here. |
 
-**The only things that diverge from upstream — keep edits within these, don't add new fork points (thirteen total):**
+**The only things that diverge from upstream — keep edits within these, don't add new fork points (fourteen total):**
 
 1. **Base-URL repoint** (4 files: `core/src/utils/env.ts`, `core/src/config/axios.ts`,
    `core/src/context/chat-context.tsx`, `core/src/hooks/auth/oauthCore.ts` — the OAuth helper
@@ -78,7 +78,7 @@ full detail is in [SYNCING.md](SYNCING.md); contributor-facing rules are in [CON
    `requireAuth` on `/auth/change-password` and the account-deletion routes. A request that
    arrives with its own `Authorization` header is never retried by the transport (upstream's push
    reconciliation sends a non-active account's token that way). See SYNCING.md #8.
-9. **Upstream bug fixes we carry** (13 upstream files + 1 new, each with the `Modified from the
+9. **Upstream bug fixes we carry** (17 upstream files + 1 new, each with the `Modified from the
    original @replyke/core source.` header): generic upstream bugs, not Agora behavior — every one is
    an upstream-PR candidate and dissolves when upstream fixes it. Comment threads: `useReplies`
    sends the entity's id (it never worked without it), keeps a stable hook count, retries a failed
@@ -88,7 +88,13 @@ full detail is in [SYNCING.md](SYNCING.md); contributor-facing rules are in [CON
    `removeCommentFromTree.ts`, new `updateCommentInTree.ts`). Mentions: four `useUserMentions`
    fixes, and `useEntityList().createEntity` forwards `mentions`. Notifications: a failed first page
    stops `loading` and sets `loadFailed` on `useAppNotifications`. Request interceptors:
-   `useAxiosPrivate` installs one pair for all mounts instead of one per mount. See SYNCING.md #9.
+   `useAxiosPrivate` installs one pair for all mounts instead of one per mount. Chat:
+   `ChatProvider` refreshes the token once and reconnects after a refused handshake
+   (`useChatConnection()` reports what is left), empties the chat slice (`resetChat`) when the
+   last provider unmounts, refetches the unread summary on `conversation:created` and blanks a
+   deleted `lastMessage`; `createGroup` no longer lists the group twice;
+   `useFetchSpaceConversation` returns `loadFailed` / `errorStatus` / `refetch()`. Agora-only
+   provider tests live in `chat-context.agora.test.tsx`. See SYNCING.md #9.
 10. **External sign-in status** (3 files — `store/slices/authSlice.ts`, `authThunks.ts`,
     `hooks/auth/useAuth.ts`): `useAuth()` returns `externalAuthStatus` / `externalAuthError`, so an
     app can tell a refused `signedToken` from one still being checked. Additive. See SYNCING.md #10.
@@ -106,6 +112,10 @@ full detail is in [SYNCING.md](SYNCING.md); contributor-facing rules are in [CON
     `GET /spaces/:id/membership/me` once. Also adds `membershipLoading`, `isRejected`,
     `errorStatus` and `refresh()`; `joinSpace` / `leaveSpace` now reject on failure
     (**breaking**). Goes away if the server sends `memberPermissions`. See SYNCING.md #13.
+14. **Reported-message files** (new `hooks/reports/useFetchReportFile.ts` + export lines in
+    `hooks/reports/index.ts` and `core/src/index.ts`): downloads one file of a reported chat
+    message as a `Blob` from `GET /reports/:id/files/:fileId`; `ReportWithFiles` types the
+    `files` the Agora server adds to a moderated report. Additive. See SYNCING.md #14.
 
 A bug fix in a stock upstream file **is** a new fork point: give the file the header, record it under
 SYNCING.md #9 (or a new number if it is not an upstream bug), and tag its CHANGELOG bullet.

@@ -38,7 +38,7 @@ that delta small is what makes upstream merges cheap, so the branch model matter
 **Open every pull request against the `agora` branch, never `main`.** A PR to `main` breaks the
 sync model and will be redirected.
 
-Thirteen things — and only these — diverge from upstream. [SYNCING.md](SYNCING.md) is the
+Fourteen things — and only these — diverge from upstream. [SYNCING.md](SYNCING.md) is the
 authoritative list, with file paths; in short:
 
 1. **Base-URL repoint** — the SDK reads its API base URL from the `baseUrl` prop via
@@ -56,13 +56,15 @@ authoritative list, with file paths; in short:
 8. **JWT-required reads** — auth lives in the shared transport, because the Agora server requires
    a token on every content route. Never "fix" this toward upstream's public reads.
 9. **Upstream bug fixes we carry** — comment threads (`useReplies` and friends), mentions, the
-   notification list's failed first page, and `useAxiosPrivate`'s one shared interceptor pair.
+   notification list's failed first page, `useAxiosPrivate`'s one shared interceptor pair, and
+   chat (reconnecting after a refused handshake, the inbox, `useFetchSpaceConversation`).
    Each is an upstream-PR candidate and dissolves when upstream fixes it.
 10. **External sign-in status** — `externalAuthStatus` / `externalAuthError` on `useAuth()`.
 11. **Default request timeout** — 30 seconds, `setRequestTimeout(ms)` to change it.
 12. **Unread-count badge hook** — `useUnreadAppNotificationsCount()`.
 13. **Space membership from `membership/me`** — `useSpaceData` asks the server for the user's
     membership when a space arrives without `memberPermissions`.
+14. **Reported-message files** — `useFetchReportFile()` and the `ReportWithFiles` type.
 
 Every hand-modified upstream file carries a `Modified from the original @replyke/core source.`
 header (Apache-2.0 §4(b)) — **preserve it**, extend it when you add a modification, and keep edits

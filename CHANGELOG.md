@@ -11,6 +11,39 @@ describe how the `@agora-sdk/*` packages diverge from upstream. See
 
 ## [Unreleased]
 
+Chat fixes from the server's chat-contract audit. Each is an upstream bug fix we carry
+(divergence #9, see SYNCING.md) unless marked otherwise.
+
+### Added
+
+- **`useChatConnection()`** returns `{ connected, connectionError, reconnect }` inside a
+  `ChatProvider`. `connectionError` is the server's reason (`"unauthorized"`, `"suspended"`)
+  once the socket has given up; `reconnect()` tries again.
+- **`useFetchSpaceConversation()` returns `loadFailed`, `errorStatus` and `refetch()`.**
+- **`resetChat`**, an action that empties the chat state.
+- **`useFetchReportFile()`** downloads one file of a reported chat message as a `Blob`, and
+  the `ReportedFile` / `ReportWithFiles` types describe the `files` the Agora server now
+  lists on a moderated report (new divergence #14, see SYNCING.md).
+
+### Fixed
+
+- **Chat reconnects after an expired token.** When the server refused the socket's handshake
+  (an access token that expired while the app sat idle), socket.io-client stopped trying and
+  nothing started it again. `ChatProvider` now refreshes the token once and connects again.
+  If that does not help it stops, so nothing loops, and says so through
+  `useChatConnection()`.
+- **The chat state no longer outlives `ChatProvider`.** It is emptied when the last mounted
+  provider unmounts; a provider mounted later used to start with the earlier one's messages
+  and typing state. Global unread counts read outside any provider go back to `null`.
+- **`useConversations().createGroup` no longer lists the new group twice** when the creator's
+  own `conversation:created` event arrives before the request answers.
+- **Being added to a group that already has messages updates the unread totals**: the
+  `conversation:created` event now refetches the unread summary.
+- **A deleted message no longer stays in the inbox row.** `message:deleted` blanks the
+  conversation preview's `lastMessage` as well as the message.
+- **`useFetchSpaceConversation()` no longer hides a failed load**: `conversation: null,
+  loading: false` used to mean both "not loaded yet" and "failed".
+
 ## [2.1.1] - 2026-12-29
 
 ### Changed

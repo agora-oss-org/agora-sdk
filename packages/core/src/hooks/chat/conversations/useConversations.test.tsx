@@ -3,6 +3,7 @@ import { act, waitFor } from "@testing-library/react";
 
 import { renderHookWithAxios, resetAxiosMocks, makeConversationPreview } from "../../../test-utils";
 import useConversations from "./useConversations";
+import { insertConversationPreview } from "../../../store/slices/chatSlice";
 
 afterEach(() => {
   resetAxiosMocks();
@@ -101,5 +102,30 @@ describe("useConversations", () => {
     const [call] = axiosPrivate.calls("post");
     expect(call.url).toBe("/test-project/chat/conversations");
     expect(call.body).toEqual({ type: "group", name: "Team", memberIds: ["user-2"] });
+  });
+
+  // Agora divergence (#9): the creator's own `conversation:created` event can arrive
+  // before the POST answers. The group must be listed once, with the answer's fields.
+  it("lists a created group once when its preview is already in the list", async () => {
+    const { result, store, axiosPrivate } = renderHookWithAxios(
+      () => useConversations(),
+      {
+        beforeRender: ({ axiosPrivate }) =>
+          axiosPrivate.mockResponse("get", { conversations: [], hasMore: false }),
+      },
+    );
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    const group = makeConversationPreview({ id: "group-1", type: "group", name: "Team" });
+    act(() => {
+      store.dispatch(insertConversationPreview({ ...group, name: "from the event" }));
+    });
+    axiosPrivate.mockResponse("post", group);
+
+    await act(async () => {
+      await result.current.createGroup({ name: "Team" });
+    });
+
+    expect(result.current.conversations).toEqual([group]);
   });
 });

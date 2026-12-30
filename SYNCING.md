@@ -14,7 +14,7 @@ upstream's improvements painless.
 | **`main`** | mirrors `upstream/main` verbatim — **keep upstream's names (now `@sublay/*`, formerly `@replyke/*`), no edits** |
 | **`agora`** | our working branch — `@agora-sdk/*` scope + the base-URL repoint. Pushed to `origin` + `github`. |
 
-## What diverges from upstream (thirteen things)
+## What diverges from upstream (fourteen things)
 
 1. **Base-URL repoint** — committed code on `agora`, 4 files:
    `core/src/utils/env.ts` (`getApiBaseUrl()` default), `core/src/config/axios.ts`
@@ -201,7 +201,7 @@ upstream's improvements painless.
    **Don't drop the interceptors when merging upstream** — upstream will keep assuming public reads,
    and nothing in their code will look wrong. The failure mode is silent: reads simply 401.
 
-9. **Upstream bug fixes we carry** — hand edits in 13 upstream files plus 1 new file, each marked
+9. **Upstream bug fixes we carry** — hand edits in 17 upstream files plus 1 new file, each marked
    with a `Modified from the original @replyke/core source.` header (`entityListsApi.ts` already
    had one, extended; the new file carries a "New in the Agora fork" note). These are generic bugs
    in upstream itself, not Agora behavior: every one is an **upstream-PR candidate**, and each
@@ -254,6 +254,38 @@ upstream's improvements painless.
        `latest` record that every mount keeps current. The interceptor bodies are upstream's
        (plus the 401 rule of #3), moved out of the effect into `install()` — on a sync, take
        upstream's changes to the bodies and keep the mount counting around them.
+   - **Chat** (5 files; `chat-context.tsx` and `core/src/index.ts` already diverged). Found by
+     the server's chat-contract audit; the list is
+     `docs/superpowers/specs/2026-12-30-chat-server-handoff.md`.
+     - `core/src/context/chat-context.tsx`, four fixes, all additions:
+       - A `connect_error` handler. socket.io-client retries a network failure by itself but
+         stops for good when the server refuses the handshake, which is what an expired token
+         on an idle phone gets — upstream has no handler, so the socket stayed down. The
+         handler refreshes the access token once (the registered refresher of #8, through
+         upstream's single-flight `refreshAccessToken`), sets it on the socket and connects
+         again. If that does not help it stops and reports the server's reason. Reported
+         through a second context, read with the new `useChatConnection()` →
+         `{ connected, connectionError, reconnect }`; `ChatContextValue` is left as upstream's,
+         so code that builds one by hand still compiles.
+       - The chat slice is emptied (`resetChat`) when the **last** mounted `ChatProvider`
+         unmounts. The store is one per app, so a provider mounted later started with the
+         earlier one's messages. Counted at module level, so a provider still on screen
+         behind another keeps its state.
+       - `conversation:created` schedules the unread-summary refetch: someone added to a
+         conversation that already has messages got the row and a total that missed them.
+       - `message:deleted` also blanks the inbox row's `lastMessage`. (It reaches only
+         sockets in the conversation's room; the rest see it on the next refetch.)
+     - `core/src/store/slices/chatSlice.ts`: the `resetChat` action, exported from
+       `core/src/index.ts`.
+     - `core/src/hooks/chat/conversations/useConversations.tsx`: `createGroup` dispatches
+       `insertConversationPreview` and no longer prepends. The creator's own
+       `conversation:created` can arrive first, and the prepend then listed the group twice.
+     - `core/src/hooks/chat/conversations/useFetchSpaceConversation.tsx`: returns
+       `loadFailed`, `errorStatus` and `refetch()`. It caught every error and answered the
+       same as before it had started. Only the newest request may write.
+
+     The Agora tests for the provider are in `chat-context.agora.test.tsx`; upstream's
+     `chat-context.test.tsx` is untouched.
 10. **External sign-in status** — hand edits in 3 files (`authThunks.ts` and `useAuth.ts` already
     carried headers from #3, extended; `authSlice.ts` newly marked):
     - `core/src/store/slices/authSlice.ts`: new `externalAuthStatus`
@@ -308,6 +340,19 @@ upstream's improvements painless.
     `useSpace()` / `SpaceProvider` pass the hook's values through, so they gain the same. The
     rejecting `joinSpace` / `leaveSpace` is the one breaking change. Server-side alternative:
     send `memberPermissions` with `GET /spaces/:id`, after which the extra request never fires.
+
+14. **Reported-message files** — 1 new file plus export lines in 2 files
+    (`hooks/reports/index.ts` newly headed; `core/src/index.ts` header extended):
+    - `core/src/hooks/reports/useFetchReportFile.ts` (**new file**, no upstream counterpart):
+      the Agora server lists a reported chat message's files on each item of
+      `GET /reports/moderated` (id, type, size, dimensions — no address) and serves one at
+      `GET /reports/:id/files/:fileId` to whoever may read the report. The hook downloads one
+      as a `Blob`. Also the `ReportedFile` type and `ReportWithFiles` (`Report` plus
+      `files`) — a type of our own, so upstream's `Report` in `useFetchModeratedReports.tsx`
+      stays untouched.
+    - `core/src/hooks/reports/index.ts` and `core/src/index.ts`: export them.
+
+    Additive, and Agora-only: upstream's server has neither the field nor the route.
 
 ### Previously diverged, now dissolved into upstream
 
@@ -420,7 +465,9 @@ upstream and effectively all ours, so upstream can rarely conflict with its inte
 mention files to that surface (`useReplies.tsx` most of all) until upstream fixes the same bugs;
 #10 and #11 sit in files that were already on it, plus `authSlice.ts`; #9's notification fix adds
 the three app-notification files, #12 is a new file plus export lines, and #13 adds the three
-space files (`useSpaceData.tsx` most of all).
+space files (`useSpaceData.tsx` most of all). #9's chat fixes are additions inside
+`chat-context.tsx` (already on the surface) plus three chat files, of which only
+`useFetchSpaceConversation.tsx` is restructured; #14 is a new file plus export lines.
 
 Each sync may also require adapting a handful of merged-in upstream **test fixtures** — because
 agora runs `tsc` over tests (upstream uses vitest/esbuild, which skips typechecking) and because
