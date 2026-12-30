@@ -1,4 +1,8 @@
-import { useEffect, useMemo, useCallback } from "react";
+// Modified from the original @replyke/core source.
+// Modifications Copyright 2026 Jenova Marie — `isLocked` and `restriction`, from what the SDK
+// knows of the member's Agora restrictions (divergence #16).
+// Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
+import { useEffect, useMemo, useCallback, useSyncExternalStore } from "react";
 import { useReplykeDispatch, useReplykeSelector } from "../../store/hooks";
 
 import {
@@ -14,6 +18,14 @@ import useProject from "../projects/useProject";
 import { selectUser as selectAuthUser } from "../../store/slices/authSlice";
 import type { AuthUser } from "../../interfaces/models/User";
 import type { UpdateUserParams } from "../../store/api/userApi";
+import {
+  getRestrictionSnapshot,
+  subscribeRestrictions,
+} from "../../helpers/restrictionState";
+import {
+  pickActiveRestriction,
+  type Restriction,
+} from "../../interfaces/models/Restriction";
 
 export interface UseUserProps {}
 
@@ -36,6 +48,18 @@ export interface UseUserValues {
   // Derived suspension state (matches the server's effective-suspension definition)
   isSuspended: boolean;
   activeSuspension: ActiveSuspension | null;
+
+  /**
+   * Agora: true only when the member is `locked` (reads refused too), which the SDK learns
+   * from a refusal or from `useRestrictions()`. Always false against a server without
+   * restrictions.
+   */
+  isLocked: boolean;
+  /**
+   * Agora: the member's active restriction as `useRestrictions()` last read it, or `null`
+   * (none, not read yet, or a server without the restriction routes).
+   */
+  restriction: Restriction | null;
 
   // Current user management actions
   updateUser: (update: UpdateUserParams) => Promise<AuthUser>;
@@ -98,6 +122,11 @@ function useUser(_: UseUserProps = {}): UseUserValues {
   const updating = useReplykeSelector(selectUserUpdating);
   const error = useReplykeSelector(selectUserError);
   const currentProjectId = useReplykeSelector(selectCurrentProjectId);
+  const restrictionState = useSyncExternalStore(
+    subscribeRestrictions,
+    getRestrictionSnapshot,
+    getRestrictionSnapshot,
+  );
 
   // Get actions
   const {
@@ -150,6 +179,15 @@ function useUser(_: UseUserProps = {}): UseUserValues {
       effectiveUser?.suspensions,
     );
 
+    const userId = effectiveUser?.id ?? null;
+    const restriction =
+      userId !== null && restrictionState.userId === userId
+        ? pickActiveRestriction(restrictionState.restrictions)
+        : null;
+    const isLocked =
+      userId !== null &&
+      (restrictionState.lockedUserId === userId || restriction?.kind === "locked");
+
     return {
       user: effectiveUser,
       loading,
@@ -159,11 +197,14 @@ function useUser(_: UseUserProps = {}): UseUserValues {
       isSuspended: activeSuspension !== null,
       activeSuspension,
 
+      isLocked,
+      restriction,
+
       updateUser: handleUpdateUser,
 
       clearError,
     };
-  }, [user, authUser, loading, updating, error, handleUpdateUser, clearError]);
+  }, [user, authUser, loading, updating, error, handleUpdateUser, clearError, restrictionState]);
 }
 
 export default useUser;

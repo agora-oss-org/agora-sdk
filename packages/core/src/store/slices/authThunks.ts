@@ -5,6 +5,8 @@
 // and initializeAuthThunk wires the auth transport (divergence #8): it registers the
 // access-token getter + refresher the module-level transport uses.
 // Divergence #10: verifyExternalUserThunk reports how an external sign-in went.
+// Divergence #16: sign-up and sign-in rethrow a project-wide refusal (sign-ups closed,
+// network blocked) so its `code` survives to useAuth.
 // Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 import { createAsyncThunk } from "@reduxjs/toolkit";
 import axios from "../../config/axios";
@@ -14,6 +16,7 @@ import {
   registerTokenRefresher,
 } from "../../config/runtime";
 import { getAuthorizedTokenForAccount } from "../../config/authGate";
+import { asProjectRefusal } from "../../errors/restrictionErrors";
 
 import { handleError } from "../../utils/handleError";
 import {
@@ -506,6 +509,9 @@ export const signUpWithEmailAndPasswordThunk = createAsyncThunk(
       return { status: "signed_in", user: result.user } as const;
     } catch (error) {
       handleError(error, "Failed to register user with email and password:");
+      // Thrown, not rejectWithValue'd: Redux keeps a thrown error's `code`.
+      const refusal = asProjectRefusal(error);
+      if (refusal) throw refusal;
       return rejectWithValue(
         error instanceof Error ? error.message : "Unknown error"
       );
@@ -563,6 +569,8 @@ export const signInWithEmailAndPasswordThunk = createAsyncThunk(
       return result;
     } catch (error) {
       handleError(error, "Failed to log user in:");
+      const refusal = asProjectRefusal(error);
+      if (refusal) throw refusal;
       return rejectWithValue(
         error instanceof Error ? error.message : "Unknown error"
       );

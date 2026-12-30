@@ -3,6 +3,8 @@
 // via a dynamic fetchBaseQuery so the injected baseUrl always wins; divergence #8: retry
 // once through the shared refresh on 401.
 // Divergence #11: the same default request timeout as the axios clients.
+// Divergence #16: a locked member's request is answered locally with the refusal the server
+// would send, and a user/suspended refusal is reported to helpers/restrictionState.ts.
 // Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 import { createApi, fetchBaseQuery } from "@reduxjs/toolkit/query/react";
 import {
@@ -13,6 +15,13 @@ import {
 } from "../../config/runtime";
 import { getAuthorizedToken } from "../../config/authGate";
 import { refreshAccessToken } from "../../config/refreshAccessToken";
+import { SUSPENDED_ERROR_CODE } from "../../errors/SuspendedError";
+import { suspendedErrorFromBody } from "../../errors/restrictionErrors";
+import {
+  gateLockedRequest,
+  noteSuspendedError,
+  settleLockProbe,
+} from "../../helpers/restrictionState";
 
 // Type for state that includes replyke namespace
 // Used by prepareHeaders to access auth token from namespaced state
@@ -70,13 +79,49 @@ export const dynamicBaseQuery: ReturnType<typeof fetchBaseQuery> = async (
       timeout: getRequestTimeout() || undefined,
     })(args, api, extraOptions);
 
+  // Divergence #16: not sent while the member is locked (see helpers/restrictionState.ts).
+  const url = typeof args === "string" ? args : args.url;
+  const gate = gateLockedRequest(url);
+  if (gate.reject) {
+    return {
+      error: {
+        status: 403,
+        data: {
+          error: gate.reject.message,
+          code: SUSPENDED_ERROR_CODE,
+          reason: gate.reject.reason,
+          endDate: gate.reject.endDate,
+          restriction: {
+            id: gate.reject.restrictionId ?? null,
+            kind: gate.reject.kind,
+            category: gate.reject.category,
+          },
+        },
+      },
+    };
+  }
+
   let result = await run();
+  const refusedBody = result.error?.data as { code?: string } | undefined;
+  if (result.error?.status === 403 && refusedBody?.code === SUSPENDED_ERROR_CODE) {
+    const refusal = suspendedErrorFromBody(refusedBody);
+    noteSuspendedError(refusal, url);
+    if (gate.probe) settleLockProbe(refusal.kind === "locked" ? "locked" : "answered");
+  } else if (gate.probe && result.error?.status !== 401) {
+    const status = result.error?.status;
+    settleLockProbe(
+      !result.error || (typeof status === "number" && status < 500 && status !== 403)
+        ? "answered"
+        : "unknown",
+    );
+  }
   if (result.error?.status === 401 && hasTokenRefresher()) {
     const newAccessToken = await refreshAccessToken(getTokenRefresher()).catch(
       () => undefined
     );
     // prepareHeaders re-reads the rotated token (state / the gate) on the re-run.
     if (newAccessToken) result = await run();
+    if (gate.probe) settleLockProbe(result.error ? "unknown" : "answered");
   }
   return result;
 };

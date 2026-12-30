@@ -8,6 +8,8 @@
 // is also updated in the inbox row's lastMessage and (when hidden) in the copies that
 // quotes and replies hold, and a message:created that arrives after its own delete stays
 // blank.
+// Divergence #16: no socket while the member is locked, and a handshake refused as
+// "suspended" is reported without a token refresh; the socket comes back when the lock clears.
 // Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 
 import React, {
@@ -19,6 +21,7 @@ import React, {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { io, Socket } from "socket.io-client";
 import { useReplykeDispatch, useReplykeSelector } from "../store/hooks";
@@ -45,6 +48,12 @@ import {
 } from "../store/slices/chatSlice";
 import { getTokenRefresher } from "../config/runtime";
 import { refreshAccessToken } from "../config/refreshAccessToken";
+import {
+  getRestrictionSnapshot,
+  notifyRestrictionsStale,
+  subscribeRestrictions,
+} from "../helpers/restrictionState";
+import { readJwtSub } from "../utils/jwt";
 import {
   blankHiddenChatMessage,
   blankHiddenReferences,
@@ -403,8 +412,18 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({ children }) => {
   // ── Main socket creation effect ─────────────────────────────────────────────
   const hasToken = Boolean(accessToken);
 
+  // Agora (divergence #16): a locked member's handshake is refused, so there is no socket
+  // while the lock holds. `locked` is in the effect's dependencies, so the socket is made
+  // again when the lock clears.
+  const lockedUserId = useSyncExternalStore(
+    subscribeRestrictions,
+    () => getRestrictionSnapshot().lockedUserId,
+    () => getRestrictionSnapshot().lockedUserId,
+  );
+  const locked = lockedUserId !== null && lockedUserId === readJwtSub(accessToken);
+
   useEffect(() => {
-    if (!projectId || !accessToken) return;
+    if (!projectId || !accessToken || locked) return;
 
     const socketUrl = getSocketUrl();
     const socket = io(socketUrl, {
@@ -446,6 +465,14 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({ children }) => {
     socket.on("connect_error", (err) => {
       if (socket.active) return;
       const reason = err?.message || "refused";
+
+      // Agora (divergence #16): refused for a restriction, which a new token does not
+      // change. Report it and let useRestrictions read what the restriction is.
+      if (reason === "suspended") {
+        setConnectionError(reason);
+        notifyRestrictionsStale();
+        return;
+      }
 
       if (refusalRefreshSpent.current) {
         setConnectionError(reason);
@@ -753,7 +780,7 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({ children }) => {
       recentlyHidden.current.clear();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectId, hasToken]);
+  }, [projectId, hasToken, locked]);
 
   // ── Token refresh effect ────────────────────────────────────────────────────
   // When the access token rotates (same socket, new credentials), update socket.auth
@@ -790,8 +817,13 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({ children }) => {
   }, [dispatch]);
 
   const connectionValue = useMemo(
-    () => ({ connected, connectionError, reconnect }),
-    [connected, connectionError, reconnect]
+    // Agora (divergence #16): while locked there is no socket to report an error; say why.
+    () => ({
+      connected,
+      connectionError: locked ? "suspended" : connectionError,
+      reconnect,
+    }),
+    [connected, connectionError, reconnect, locked]
   );
 
   return (

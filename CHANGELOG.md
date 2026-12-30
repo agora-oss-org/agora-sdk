@@ -19,9 +19,36 @@ describe how the `@agora-sdk/*` packages diverge from upstream. See
   Agora server that knows the reaction; an older one refuses it and does not send the count,
   so read it as `counts.hug ?? 0`. The optimistic comment built by `createComment` counts a
   `hug` auto-reaction.
+- **Restrictions and appeals** (divergence #16, see SYNCING.md), for the Agora server's
+  suspension levels. All of it does nothing against a server without them.
+  - `useRestrictions()` → `{ restrictions, active, loading, error, supported, refetch,
+    appeal }`. Reads `GET /restrictions/me` once signed in, and again on window focus, on any
+    `SuspendedError`, after `appeal()` and when an `until` passes. `supported: false` means
+    the server has no such route; the list is then derived from `AuthUser.suspensions`.
+    React Native has no window focus: call `refetch()` from `AppState` there.
+  - `useUser()` gains `isLocked` and `restriction`. `isSuspended` and `activeSuspension` are
+    unchanged.
+  - `SuspendedError` gains optional `kind`, `restrictionId` and `category`, read from the
+    refusal's `restriction` field.
+  - `SignupsClosedError` and `AddressBlockedError` (with `isSignupsClosedError` /
+    `isAddressBlockedError`), on both HTTP clients. Neither triggers a token refresh.
+  - Types `Restriction`, `RestrictionAppeal`, `RestrictionKind`, `RestrictionCategory`,
+    `RestrictionRef`, `AppealStatus`.
 
 ### Changed
 
+- **A locked member's requests are not sent** (divergence #16). After the server refuses a
+  request as `locked`, the SDK rejects further requests itself with the same
+  `SuspendedError` (RTK Query: the same 403 body), except sign-in, token refresh, sign-out
+  and the restriction routes. The chat socket is closed and `useChatConnection()` reports
+  `"suspended"`; a handshake refused as `suspended` no longer spends a token refresh. Every
+  30 seconds one request is let through to check, and the lock clears when it is served.
+- **`user/suspended` is typed on the public client too** (divergence #16). A read hook on
+  the tokenless client used to reject with the raw 403; it now rejects with `SuspendedError`,
+  as the private client always has.
+- **Sign-up and sign-in reject with a typed error for a project-wide refusal** (divergence
+  #16): `SignupsClosedError` or `AddressBlockedError` where they used to reject with a plain
+  `Error` carrying the message.
 - **The entity context's `deleteEntity` reports failure** (divergence #9, see SYNCING.md;
   `docs/superpowers/specs/2026-12-30-post-delete-sdk-changes.md`). `useEntity().deleteEntity()`
   (`useEntityData`) now **rejects** when the request fails and leaves the entity as it was;

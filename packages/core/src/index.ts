@@ -5,6 +5,7 @@
 // Divergence #12: export useUnreadAppNotificationsCount.
 // Divergence #9: export resetChat, useChatConnection, useFailedMessages, useResyncChatMessages,
 // discardOptimisticMessage and reconcileMessages. Divergence #14: export useFetchReportFile.
+// Divergence #16: export useRestrictions, the restriction types and the refusal errors.
 // Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 
 // Helpers & Utilities
@@ -1102,3 +1103,25 @@ export {
   discardOptimisticMessage,
   reconcileMessages,
 } from "./store/slices/chatSlice";
+
+// ── Agora restrictions and appeals (divergence #16) ──────────────────────────
+export {
+  default as useRestrictions,
+  type UseRestrictionsValues,
+} from "./hooks/restrictions/useRestrictions";
+export type {
+  Restriction,
+  RestrictionAppeal,
+  RestrictionKind,
+  RestrictionCategory,
+  RestrictionRef,
+  AppealStatus,
+} from "./interfaces/models/Restriction";
+export {
+  SignupsClosedError,
+  AddressBlockedError,
+  isSignupsClosedError,
+  isAddressBlockedError,
+  SIGNUPS_CLOSED_ERROR_CODE,
+  ADDRESS_BLOCKED_ERROR_CODE,
+} from "./errors/restrictionErrors";

@@ -20,6 +20,14 @@ import {
   setUnreadSummary,
 } from "../store/slices/chatSlice";
 import { setTokens } from "../store/slices/authSlice";
+import { SuspendedError } from "../errors/SuspendedError";
+import {
+  noteSuspendedError,
+  resetRestrictionState,
+  setFetchedRestrictions,
+  subscribeRestrictionsStale,
+} from "../helpers/restrictionState";
+import { registerAccessTokenGetter } from "../config/runtime";
 
 const fakeSocket: FakeSocket & { active?: boolean } = createFakeSocket();
 
@@ -38,6 +46,7 @@ beforeEach(() => {
 afterEach(() => {
   setApiBaseUrl("http://localhost:4000/v7");
   __resetAuthTransportForTests();
+  resetRestrictionState();
   resetAxiosMocks();
   vi.mocked(io).mockClear();
   fakeSocket.connect.mockClear();
@@ -390,5 +399,85 @@ describe("ChatProvider — chat state on unmount", () => {
     expect(selectConversationList(first.store.getState())).toHaveLength(1);
 
     second.unmount();
+  });
+});
+
+// ── Divergence #16: restrictions ─────────────────────────────────────────────
+describe("ChatProvider — a restricted member (Agora)", () => {
+  /** A token whose `sub` can be read. Not signed: nothing here verifies it. */
+  const lockedToken = `h.${btoa(JSON.stringify({ sub: "user-1" }))}.s`;
+
+  function renderChatAs(accessToken: string) {
+    const { Wrapper } = makeProvidersWrapper({
+      accessToken,
+      beforeRender: ({ axiosPrivate }) =>
+        axiosPrivate.mockResponse("get", { totalUnread: 0, unreadConversationCount: 0 }),
+    });
+    return renderHook(() => useChatConnection(), {
+      wrapper: ({ children }) => (
+        <Wrapper>
+          <ChatProvider>{children}</ChatProvider>
+        </Wrapper>
+      ),
+    });
+  }
+
+  const lockNow = () => {
+    registerAccessTokenGetter(() => lockedToken);
+    noteSuspendedError(
+      new SuspendedError({
+        reason: null,
+        endDate: null,
+        restriction: { id: "r-1", kind: "locked", category: "spam" },
+      }),
+    );
+  };
+
+  it("does not refresh the token for a handshake refused as suspended, and asks for a re-read", async () => {
+    const refresher = vi.fn(async () => "token-2");
+    registerTokenRefresher(refresher);
+    const stale = vi.fn();
+    const unsubscribe = subscribeRestrictionsStale(stale);
+    const { result } = renderChat();
+
+    await refuse("suspended");
+
+    expect(refresher).not.toHaveBeenCalled();
+    expect(fakeSocket.connect).not.toHaveBeenCalled();
+    expect(result.current.connectionError).toBe("suspended");
+    expect(stale).toHaveBeenCalledTimes(1);
+    unsubscribe();
+  });
+
+  it("opens no socket while the member is locked", async () => {
+    lockNow();
+
+    const { result } = renderChatAs(lockedToken);
+
+    expect(io).not.toHaveBeenCalled();
+    expect(result.current.connectionError).toBe("suspended");
+  });
+
+  it("closes the socket when the member becomes locked, and opens one when the lock clears", async () => {
+    const { result } = renderChatAs(lockedToken);
+    expect(io).toHaveBeenCalledTimes(1);
+
+    await act(async () => lockNow());
+    expect(fakeSocket.disconnect).toHaveBeenCalled();
+    expect(result.current.connectionError).toBe("suspended");
+
+    // The server now lists no restriction: the lock clears.
+    await act(async () => setFetchedRestrictions("user-1", []));
+    expect(io).toHaveBeenCalledTimes(2);
+    expect(result.current.connectionError).toBeNull();
+  });
+
+  it("leaves another account's socket alone", async () => {
+    lockNow();
+    const otherToken = `h.${btoa(JSON.stringify({ sub: "user-2" }))}.s`;
+
+    renderChatAs(otherToken);
+
+    expect(io).toHaveBeenCalledTimes(1);
   });
 });

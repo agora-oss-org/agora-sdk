@@ -14,7 +14,7 @@ upstream's improvements painless.
 | **`main`** | mirrors `upstream/main` verbatim — **keep upstream's names (now `@sublay/*`, formerly `@replyke/*`), no edits** |
 | **`agora`** | our working branch — `@agora-sdk/*` scope + the base-URL repoint. Pushed to `origin` + `github`. |
 
-## What diverges from upstream (fifteen things)
+## What diverges from upstream (sixteen things)
 
 1. **Base-URL repoint** — committed code on `agora`, 4 files:
    `core/src/utils/env.ts` (`getApiBaseUrl()` default), `core/src/config/axios.ts`
@@ -456,6 +456,51 @@ upstream's improvements painless.
     unbuilt `packages/js` and `packages/node` keep their eight-type copies (they stay
     byte-identical to upstream). Additive, and Agora-only.
 
+16. **Restrictions and appeals** — 4 new files, 2 newly headed upstream files, and additions
+    in 6 files that were already diverged. The Agora server keeps upstream's suspension
+    (`403 user/suspended`, writes refused) and adds to it: a `restriction` field on that
+    refusal, a stricter `locked` level where reads are refused too, two member routes
+    (`GET /restrictions/me`, `POST /restrictions/:id/appeals`) and two project-wide refusals
+    (`auth/signups-closed`, `security/address-blocked`). Everything here degrades to
+    upstream's behaviour against a server without them.
+    - `core/src/interfaces/models/Restriction.ts` (**new**): `Restriction`,
+      `RestrictionAppeal`, `RestrictionKind`, `RestrictionCategory`, `AppealStatus`. An
+      unknown `kind` reads as `locked`, an unknown `category` as `other`.
+    - `core/src/errors/SuspendedError.ts` (newly headed): optional `kind`, `restrictionId`
+      and `category`. The class is otherwise upstream's.
+    - `core/src/errors/restrictionErrors.ts` (**new**): `SignupsClosedError`,
+      `AddressBlockedError`, their guards, and the one function that turns a refused
+      response into a typed error.
+    - `core/src/helpers/restrictionState.ts` (**new**): a module-level store (not a Redux
+      slice, so no upstream store file changes) holding the fetched restrictions and the
+      **lock**. Once the server has answered "locked", requests are rejected before they
+      are sent with the same `SuspendedError`; `/auth/` and `/restrictions/` stay open. The
+      lock belongs to the token's user, ends with its `endDate`, and every 30 seconds lets
+      one request through as a probe: a served probe clears it.
+    - `core/src/config/axios.ts` and `core/src/store/api/baseApi.ts` (both already diverged):
+      ask that gate before each request, report `user/suspended` refusals to it, and (axios,
+      both instances) reject with the typed errors. All three refusals are 403s, so none
+      reaches the 401 refresh. `useAxiosPrivate.ts` is not changed: its own
+      `user/suspended` branch now receives an error the transport has already typed.
+    - `core/src/hooks/restrictions/useRestrictions.ts` (**new**): `{ restrictions, active,
+      loading, error, supported, refetch, appeal }`. A 404 on the read means "no such
+      route" (`supported: false`) and the list is derived from `AuthUser.suspensions`. It
+      reads again on window focus, on any `SuspendedError`, after `appeal()` and when an
+      `until` passes.
+    - `core/src/hooks/user/useUser.ts` (newly headed): `isLocked` and `restriction`.
+    - `core/src/context/chat-context.tsx` (already diverged): no socket while the member is
+      locked (made again when the lock clears), and a handshake refused as `suspended` is
+      reported without the token refresh of #9.
+    - `core/src/store/slices/authThunks.ts` and `core/src/hooks/auth/useAuth.ts` (already
+      diverged): sign-up and sign-in reject with `SignupsClosedError` /
+      `AddressBlockedError` where they used to reject with a plain `Error`.
+    - `core/src/index.ts`: exports.
+
+    Not built: a restriction notice component (the fork ships no UI packages), and typed
+    codes on the platform `useOAuthSignIn` hooks (read the redirect's `?error=` with
+    `parseOAuthRedirectUrl`). Tests in `*.restrictions.agora.test.ts(x)`,
+    `useRestrictions.agora.test.tsx` and `chat-context.agora.test.tsx`.
+
 ### Previously diverged, now dissolved into upstream
 
 These were tracked divergences that upstream later implemented independently; on the sync that
@@ -570,7 +615,7 @@ the three app-notification files, #12 is a new file plus export lines, and #13 a
 space files (`useSpaceData.tsx` most of all). #9's chat fixes are additions inside
 `chat-context.tsx` (already on the surface) plus eight chat files, of which
 `useFetchSpaceConversation.tsx` is restructured and `conversation-context.tsx` has the most
-added to it; #14 is a new file plus export lines, and #15 adds `Reaction.ts` (a few lines).
+added to it; #14 is a new file plus export lines, and #15 adds `Reaction.ts` (a few lines). #16 adds `SuspendedError.ts` and `useUser.ts` (a few lines each) and blocks inside `axios.ts`, `baseApi.ts` and `chat-context.tsx`.
 
 Each sync may also require adapting a handful of merged-in upstream **test fixtures** — because
 agora runs `tsc` over tests (upstream uses vitest/esbuild, which skips typechecking) and because

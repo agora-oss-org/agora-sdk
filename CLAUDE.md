@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Agora is a fork of [replyke/monorepo](https://github.com/replyke/monorepo), rescoped to
 `@agora-sdk/*` and repointed at an [Agora server](https://github.com/agora-oss-org/agora-server). The
 fork's entire value is that its divergence from upstream is **tiny and documented**, which keeps
-upstream merges cheap. Before editing, understand the branch model and the fifteen divergences —
+upstream merges cheap. Before editing, understand the branch model and the sixteen divergences —
 full detail is in [SYNCING.md](SYNCING.md); contributor-facing rules are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 **Branches:**
@@ -17,7 +17,7 @@ full detail is in [SYNCING.md](SYNCING.md); contributor-facing rules are in [CON
 | `main` | Mirrors `upstream/main` **verbatim** — original `@replyke/*` names, **no edits**. Never commit fork work here. |
 | `agora` | The working branch and repo default. `@agora-sdk/*` scope + the Agora changes. All work and PRs land here. |
 
-**The only things that diverge from upstream — keep edits within these, don't add new fork points (fifteen total):**
+**The only things that diverge from upstream — keep edits within these, don't add new fork points (sixteen total):**
 
 1. **Base-URL repoint** (4 files: `core/src/utils/env.ts`, `core/src/config/axios.ts`,
    `core/src/context/chat-context.tsx`, `core/src/hooks/auth/oauthCore.ts` — the OAuth helper
@@ -132,6 +132,19 @@ full detail is in [SYNCING.md](SYNCING.md); contributor-facing rules are in [CON
     Agora server accepts a ninth reaction type, `hug`. `ReactionCounts.hug` is **optional**
     (an older server does not send it; a required key would break upstream's eight-key test
     literals). Upstream's unbuilt `js` / `node` copies are not touched. See SYNCING.md #15.
+16. **Restrictions and appeals** (4 new files — `interfaces/models/Restriction.ts`,
+    `errors/restrictionErrors.ts`, `helpers/restrictionState.ts`,
+    `hooks/restrictions/useRestrictions.ts`; newly headed `errors/SuspendedError.ts` and
+    `hooks/user/useUser.ts`; additions in `config/axios.ts`, `store/api/baseApi.ts`,
+    `context/chat-context.tsx`, `authThunks.ts`, `useAuth.ts`, `core/src/index.ts`).
+    `SuspendedError` gains optional `kind` / `restrictionId` / `category`; `useRestrictions()`
+    reads `GET /restrictions/me` and posts appeals (a 404 = unsupported, derive from
+    `AuthUser.suspensions`); `useUser()` gains `isLocked` / `restriction`; sign-up and sign-in
+    reject with `SignupsClosedError` / `AddressBlockedError`. The restriction state is a
+    **module-level store, not a Redux slice**, and holds the lock: once the server answers
+    "locked", both transports reject locally (except `/auth/` and `/restrictions/`), the
+    chat socket stays closed, and one probe request every 30 s clears it. Must degrade to
+    upstream behaviour against a server without any of it. See SYNCING.md #16.
 
 A bug fix in a stock upstream file **is** a new fork point: give the file the header, record it under
 SYNCING.md #9 (or a new number if it is not an upstream bug), and tag its CHANGELOG bullet.

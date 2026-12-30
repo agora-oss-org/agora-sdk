@@ -2,8 +2,11 @@
 // Modifications Copyright 2026 Jenova Marie — signUpWithEmailAndPassword resolves to a
 // SignUpResult ({ status: "signed_in" | "confirmation_required" }) instead of void.
 // Divergence #10: also returns externalAuthStatus / externalAuthError.
+// Divergence #16: sign-up and sign-in reject with SignupsClosedError / AddressBlockedError
+// when the server refuses with those codes.
 // Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 import { useCallback } from 'react';
+import { asProjectRefusal } from '../../errors/restrictionErrors';
 import { useReplykeDispatch, useReplykeSelector } from '../../store/hooks';
 import {
   selectAccessToken,
@@ -122,6 +125,9 @@ export default function useAuth(): UseAuthValues {
       }));
 
       if (signUpWithEmailAndPasswordThunk.rejected.match(result)) {
+        // Agora: SignupsClosedError / AddressBlockedError, to branch on.
+        const refusal = asProjectRefusal(result.error);
+        if (refusal) throw refusal;
         throw new Error(result.payload as string);
       }
 
@@ -142,6 +148,8 @@ export default function useAuth(): UseAuthValues {
       }));
       
       if (signInWithEmailAndPasswordThunk.rejected.match(result)) {
+        const refusal = asProjectRefusal(result.error);
+        if (refusal) throw refusal;
         throw new Error(result.payload as string);
       }
     },
