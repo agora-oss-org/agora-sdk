@@ -11,6 +11,8 @@ describe how the `@agora-sdk/*` packages diverge from upstream. See
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-30
+
 ### Added
 
 - **A ninth reaction, `hug`** (divergence #15, see SYNCING.md;
@@ -698,7 +700,8 @@ are folded in here).
   server) is replayed and the server's reuse-detection revokes the token family.
   Clears on a storage reset. Not patched, to keep the fork cleanly mergeable upstream.
 
-[Unreleased]: https://github.com/agora-oss-org/agora-sdk/compare/v2.3.0...agora
+[Unreleased]: https://github.com/agora-oss-org/agora-sdk/compare/v2.4.0...agora
+[2.4.0]: https://github.com/agora-oss-org/agora-sdk/compare/v2.3.0...v2.4.0
 [2.3.0]: https://github.com/agora-oss-org/agora-sdk/compare/v2.2.1...v2.3.0
 [2.2.1]: https://github.com/agora-oss-org/agora-sdk/compare/v2.2.0...v2.2.1
 [2.2.0]: https://github.com/agora-oss-org/agora-sdk/compare/v2.1.1...v2.2.0

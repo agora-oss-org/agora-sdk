@@ -202,7 +202,7 @@ entries are renamed to the new version and a fresh empty `[Unreleased]` section 
 
 ## Architecture
 
-The repo ships **four published packages** (all currently `2.3.0`; internal refs via `workspace:*`):
+The repo ships **four published packages** (all currently `2.4.0`; internal refs via `workspace:*`):
 
 | Package | Role |
 |---|---|
