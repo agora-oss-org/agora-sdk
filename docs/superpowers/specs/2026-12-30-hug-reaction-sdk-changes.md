@@ -43,6 +43,6 @@ Check the branch's CHANGELOG entry for the final word before releasing against i
 ## What the app will do with it
 
 Posts in the app offer thumbs-up, heart, surprised, sad and laughing (the arrows and angry
-were retired from posts on 2026-12-30). The hug is added to that set, drawn as 🤗, once the
+were retired from posts on 2026-12-30). The hug is added to that set, drawn as 🫂 (people hugging, Jenova's choice; not 🤗), once the
 app's SDK has the type and the Community server has the branch. Until both, the app does not
 offer it: the server would refuse it.
