@@ -201,7 +201,7 @@ upstream's improvements painless.
    **Don't drop the interceptors when merging upstream** — upstream will keep assuming public reads,
    and nothing in their code will look wrong. The failure mode is silent: reads simply 401.
 
-9. **Upstream bug fixes we carry** — hand edits in 17 upstream files plus 1 new file, each marked
+9. **Upstream bug fixes we carry** — hand edits in 17 upstream files plus 2 new files, each marked
    with a `Modified from the original @replyke/core source.` header (`entityListsApi.ts` already
    had one, extended; the new file carries a "New in the Agora fork" note). These are generic bugs
    in upstream itself, not Agora behavior: every one is an **upstream-PR candidate**, and each
@@ -254,10 +254,10 @@ upstream's improvements painless.
        `latest` record that every mount keeps current. The interceptor bodies are upstream's
        (plus the 401 rule of #3), moved out of the effect into `install()` — on a sync, take
        upstream's changes to the bodies and keep the mount counting around them.
-   - **Chat** (5 files; `chat-context.tsx` and `core/src/index.ts` already diverged). Found by
+   - **Chat** (5 files plus 1 new; `chat-context.tsx` and `core/src/index.ts` already diverged). Found by
      the server's chat-contract audit; the list is
      `docs/superpowers/specs/2026-12-30-chat-server-handoff.md`.
-     - `core/src/context/chat-context.tsx`, four fixes, all additions:
+     - `core/src/context/chat-context.tsx`, five fixes, all additions:
        - A `connect_error` handler. socket.io-client retries a network failure by itself but
          stops for good when the server refuses the handshake, which is what an expired token
          on an idle phone gets — upstream has no handler, so the socket stayed down. The
@@ -273,8 +273,20 @@ upstream's improvements painless.
          behind another keeps its state.
        - `conversation:created` schedules the unread-summary refetch: someone added to a
          conversation that already has messages got the row and a total that missed them.
-       - `message:deleted` also blanks the inbox row's `lastMessage`. (It reaches only
-         sockets in the conversation's room; the rest see it on the next refetch.)
+       - A message's words are held in more places than the message, and upstream's
+         handlers update only the message. `message:deleted` and `message:removed` now also
+         call `hideEverywhere`, which blanks the inbox row whose `lastMessage` it is and
+         the `quotedMessage` / `parentMessage` copy inside any loaded message or inbox row
+         — matched on the id, because the server sends these events to members' own rooms
+         too and they can name a message nothing here shows. After a removal the row's
+         preview is fetched again (the server answers with the previous visible message).
+         A hidden id is remembered for 60 seconds, so a `message:created` of the same
+         message that arrives after its delete stays blank. `message:updated` puts the new
+         words in the inbox row as well, matched on the id in the same way, so it works
+         whether the server sends the event to the conversation's room only or to members'
+         own rooms too.
+     - `core/src/helpers/hideChatMessage.ts` (**new file**, no upstream counterpart): the
+       two pure functions the above uses.
      - `core/src/store/slices/chatSlice.ts`: the `resetChat` action, exported from
        `core/src/index.ts`.
      - `core/src/hooks/chat/conversations/useConversations.tsx`: `createGroup` dispatches

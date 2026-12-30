@@ -4,8 +4,10 @@
 // Upstream bug fixes we carry (divergence #9): a refused handshake refreshes the access
 // token once and connects again, and is reported (useChatConnection) when that
 // does not help; the chat state is emptied when the last provider unmounts;
-// conversation:created refetches the unread summary; message:deleted also blanks the
-// inbox row's lastMessage.
+// conversation:created refetches the unread summary; a deleted, removed or edited message
+// is also updated in the inbox row's lastMessage and (when hidden) in the copies that
+// quotes and replies hold, and a message:created that arrives after its own delete stays
+// blank.
 // Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 
 import React, {
@@ -43,6 +45,11 @@ import {
 } from "../store/slices/chatSlice";
 import { getTokenRefresher } from "../config/runtime";
 import { refreshAccessToken } from "../config/refreshAccessToken";
+import {
+  blankHiddenChatMessage,
+  blankHiddenReferences,
+  type HiddenChatMessage,
+} from "../helpers/hideChatMessage";
 import useAxiosPrivate from "../config/useAxiosPrivate";
 import useFetchConversationPreview from "../hooks/chat/conversations/useFetchConversationPreview";
 import type { ChatMessage } from "../interfaces/models/ChatMessage";
@@ -92,6 +99,10 @@ export function useChatConnection(): ChatConnectionValue {
 // so that it is emptied when the last one goes, and not under a provider still on screen
 // (a navigation stack keeps the previous screen's provider mounted behind the new one).
 let mountedChatProviders = 0;
+
+// Agora: how long a hidden message's id is remembered, for a `message:created` of the same
+// message that arrives after its delete (a send racing a delete).
+const HIDDEN_MEMORY_MS = 60_000;
 
 export const ChatContext = createContext<ChatContextValue>({
   socket: null,
@@ -181,6 +192,9 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({ children }) => {
   // conversationIds with a single-preview fetch in flight — dedupes bursts of
   // events for the same not-loaded conversation into a single network call.
   const inFlightPreviews = useRef<Set<string>>(new Set());
+
+  // Agora: messages hidden a moment ago, id → how and when. See `hideEverywhere`.
+  const recentlyHidden = useRef<Map<string, HiddenChatMessage & { at: number }>>(new Map());
 
   // Debounce timer for the authoritative unread-summary refetch (the only
   // correct source of truth for not-loaded global counters).
@@ -310,6 +324,60 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({ children }) => {
     [dispatch]
   );
 
+  // Agora: a message was deleted by its author or removed by a moderator. The handlers
+  // below update the message itself, as upstream does; this covers the other places its
+  // words are held: the inbox row showing it as the last message, and the copy inside any
+  // loaded message (or inbox row) that quotes it or replies to it. The event can arrive for
+  // a message nothing here shows, so everything is matched on the id.
+  const hideEverywhere = useCallback(
+    (messageId: string, hidden: HiddenChatMessage): void => {
+      const now = Date.now();
+      recentlyHidden.current.forEach((entry, id) => {
+        if (now - entry.at > HIDDEN_MEMORY_MS) recentlyHidden.current.delete(id);
+      });
+      recentlyHidden.current.set(messageId, { ...hidden, at: now });
+
+      Object.values(messagesRef.current).forEach((bucket) => {
+        bucket.items?.forEach((m) => {
+          const updated = blankHiddenReferences(m, messageId, hidden);
+          if (updated) dispatch(upsertMessage(updated));
+        });
+      });
+
+      conversationListRef.current.forEach((preview) => {
+        const last = preview.lastMessage;
+        if (!last) return;
+        const isLast = last.id === messageId;
+        const lastMessage = isLast
+          ? blankHiddenChatMessage(last, hidden)
+          : blankHiddenReferences(last, messageId, hidden);
+        if (!lastMessage) return;
+        dispatch(
+          upsertConversationPreview({
+            conversationId: preview.id,
+            patch: { lastMessage },
+          })
+        );
+
+        // After a removal the server's inbox answers with the previous visible message:
+        // ask for the row again. (A deleted message stays the row's last one, blank.)
+        if (isLast && hidden.kind === "removed") {
+          const conversationId = preview.id;
+          if (inFlightPreviews.current.has(conversationId)) return;
+          inFlightPreviews.current.add(conversationId);
+          fetchPreviewRef
+            .current({ conversationId })
+            .then((fresh) => dispatch(insertConversationPreview(fresh)))
+            .catch(() => {
+              // ignore — the row is blank already, and the next refresh corrects it
+            })
+            .finally(() => inFlightPreviews.current.delete(conversationId));
+        }
+      });
+    },
+    [dispatch]
+  );
+
   // Remove a conversation from the inbox and reconcile the globals. If the row
   // was loaded, removeConversationPreview adjusts the counters exactly from its
   // known unreadCount; if it was NOT loaded we can't know its unread, so defer
@@ -405,6 +473,11 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({ children }) => {
 
     // ── message:created ─────────────────────────────────────────────────────
     socket.on("message:created", (message) => {
+      // Agora: a send racing a delete can deliver this after the message's own delete
+      // event. Keep it blank, or the words would come back.
+      const hidden = recentlyHidden.current.get(message.id);
+      if (hidden) message = blankHiddenChatMessage(message, hidden);
+
       dispatch(upsertMessage(message));
 
       const isLoaded = conversationListRef.current.some(
@@ -450,6 +523,28 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({ children }) => {
           })
         );
       }
+
+      // Agora: the inbox row showing this message as the last one gets the new words too.
+      const preview = conversationListRef.current.find(
+        (c) => c.lastMessage?.id === payload.messageId
+      );
+      if (preview?.lastMessage) {
+        dispatch(
+          upsertConversationPreview({
+            conversationId: preview.id,
+            patch: {
+              lastMessage: {
+                ...preview.lastMessage,
+                content: payload.content,
+                gif: payload.gif,
+                mentions: payload.mentions,
+                metadata: payload.metadata,
+                editedAt: payload.editedAt,
+              },
+            },
+          })
+        );
+      }
     });
 
     // ── message:deleted ─────────────────────────────────────────────────────
@@ -469,29 +564,11 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({ children }) => {
         );
       }
 
-      // Agora: the inbox row shows this message as the conversation's last one — blank
-      // it there too, or the deleted words stay in the list until a refetch.
-      const preview = conversationListRef.current.find(
-        (c) => c.lastMessage?.id === payload.messageId
-      );
-      if (preview?.lastMessage) {
-        dispatch(
-          upsertConversationPreview({
-            conversationId: preview.id,
-            patch: {
-              lastMessage: {
-                ...preview.lastMessage,
-                userDeletedAt: payload.userDeletedAt,
-                content: null,
-                gif: null,
-                mentions: [],
-                metadata: {},
-                files: undefined,
-              },
-            },
-          })
-        );
-      }
+      // Agora: and everywhere else its words are held.
+      hideEverywhere(payload.messageId, {
+        kind: "deleted",
+        userDeletedAt: payload.userDeletedAt,
+      });
     });
 
     // ── message:removed ─────────────────────────────────────────────────────
@@ -505,6 +582,9 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({ children }) => {
           })
         );
       }
+
+      // Agora: and everywhere else its words are held.
+      hideEverywhere(payload.messageId, { kind: "removed" });
     });
 
     // ── message:reaction ────────────────────────────────────────────────────
@@ -670,6 +750,7 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({ children }) => {
         unreadDebounceRef.current = null;
       }
       hasConnectedRef.current = false;
+      recentlyHidden.current.clear();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId, hasToken]);

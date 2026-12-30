@@ -11,6 +11,22 @@ describe how the `@agora-sdk/*` packages diverge from upstream. See
 
 ## [Unreleased]
 
+More chat fixes from the server's audit, after its inbox change. Upstream bug fixes we carry
+(divergence #9, see SYNCING.md).
+
+### Fixed
+
+- **A message removed by a moderator no longer stays in the inbox row.** `message:removed`
+  blanks the conversation preview's `lastMessage` at once, then fetches the row again, which
+  the server answers with the previous visible message.
+- **A quote of, or a reply to, a hidden message no longer keeps its words.** When a message
+  is deleted or removed, the `quotedMessage` / `parentMessage` copy held by loaded messages
+  and by inbox rows is blanked too.
+- **A deleted message's words no longer come back** when its `message:created` event arrives
+  after its delete (a send racing a delete). The id is remembered for 60 seconds.
+- **An edit reaches the inbox row**: `message:updated` also updates the conversation
+  preview's `lastMessage`, for every client the server sends the event to.
+
 ## [2.2.0] - 2026-12-30
 
 Chat fixes from the server's chat-contract audit. Each is an upstream bug fix we carry

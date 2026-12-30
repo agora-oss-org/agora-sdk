@@ -236,6 +236,134 @@ describe("ChatProvider — inbox upkeep", () => {
   });
 });
 
+describe("ChatProvider — a hidden or edited message, wherever its words are held", () => {
+  const quoted = () => makeChatMessage({ id: "m1", conversationId: "c1", content: "secret" });
+
+  async function renderWithInbox(lastMessage = quoted()) {
+    const rendered = renderChat();
+    await waitFor(() => expect(rendered.axiosPrivate.calls("get")).toHaveLength(1));
+    act(() => {
+      rendered.store.dispatch(
+        setConversationList([makeConversationPreview({ id: "c1", lastMessage })]),
+      );
+    });
+    return rendered;
+  }
+  const row = (store: ReturnType<typeof renderChat>["store"]) =>
+    selectConversationList(store.getState()).find((c) => c.id === "c1")!;
+
+  it("message:removed blanks the inbox row at once, then takes the server's row", async () => {
+    const { store, axiosPrivate } = await renderWithInbox();
+    const previous = makeChatMessage({ id: "m0", conversationId: "c1", content: "before" });
+    let answer!: (value: unknown) => void;
+    (axiosPrivate.instance.get as ReturnType<typeof vi.fn>).mockImplementationOnce(
+      () => new Promise((resolve) => (answer = resolve)),
+    );
+
+    act(() => {
+      fakeSocket.trigger("message:removed", { messageId: "m1", conversationId: "c1" });
+    });
+
+    expect(row(store).lastMessage?.content).toBeNull();
+    expect(row(store).lastMessage?.moderationStatus).toBe("removed");
+
+    await act(async () => {
+      answer({ data: makeConversationPreview({ id: "c1", lastMessage: previous }) });
+    });
+    expect(row(store).lastMessage?.id).toBe("m0");
+    expect(axiosPrivate.calls("get")[1].url).toBe("/test-project/chat/conversations/c1/preview");
+  });
+
+  it("ignores a hide event for a message nothing here shows", async () => {
+    const { store, axiosPrivate } = await renderWithInbox();
+
+    act(() => {
+      fakeSocket.trigger("message:removed", { messageId: "other", conversationId: "c1" });
+      fakeSocket.trigger("message:deleted", {
+        messageId: "other-2",
+        conversationId: "c1",
+        userDeletedAt: "2024-01-02T00:00:00.000Z",
+      });
+    });
+
+    expect(row(store).lastMessage?.content).toBe("secret");
+    expect(axiosPrivate.calls("get")).toHaveLength(1);
+  });
+
+  it("blanks the copy a quote or a reply holds, in loaded messages and in the inbox row", async () => {
+    const quoting = makeChatMessage({
+      id: "m2", conversationId: "c1", content: "look", quotedMessageId: "m1", quotedMessage: quoted(),
+    });
+    const reply = makeChatMessage({
+      id: "m3", conversationId: "c1", content: "re", parentMessageId: "m1", parentMessage: quoted(),
+    });
+    const { store } = await renderWithInbox(quoting);
+    act(() => {
+      fakeSocket.trigger("message:created", quoting);
+      fakeSocket.trigger("message:created", reply);
+    });
+
+    act(() => {
+      fakeSocket.trigger("message:deleted", {
+        messageId: "m1",
+        conversationId: "c1",
+        userDeletedAt: "2024-01-02T00:00:00.000Z",
+      });
+    });
+
+    const loaded = store.getState().replyke.chat.messages["c1"].items;
+    const m2 = loaded.find((m) => m.id === "m2")!;
+    const m3 = loaded.find((m) => m.id === "m3")!;
+    expect(m2.content).toBe("look");
+    expect(m2.quotedMessage?.content).toBeNull();
+    expect(m2.quotedMessage?.userDeletedAt).toBe("2024-01-02T00:00:00.000Z");
+    expect(m3.parentMessage?.content).toBeNull();
+    // The reply arrived last, so it is the row's last message; its copy is blank too.
+    expect(row(store).lastMessage?.content).toBe("re");
+    expect(row(store).lastMessage?.parentMessage?.content).toBeNull();
+  });
+
+  it("keeps a message blank when its message:created arrives after its delete", async () => {
+    const { store } = await renderWithInbox();
+
+    act(() => {
+      fakeSocket.trigger("message:deleted", {
+        messageId: "late",
+        conversationId: "c1",
+        userDeletedAt: "2024-01-02T00:00:00.000Z",
+      });
+      fakeSocket.trigger(
+        "message:created",
+        makeChatMessage({ id: "late", conversationId: "c1", content: "came back" }),
+      );
+    });
+
+    const late = store.getState().replyke.chat.messages["c1"].items.find((m) => m.id === "late")!;
+    expect(late.content).toBeNull();
+    expect(late.userDeletedAt).toBe("2024-01-02T00:00:00.000Z");
+    expect(row(store).lastMessage?.content).toBeNull();
+  });
+
+  it("message:updated puts the new words in the inbox row", async () => {
+    const { store } = await renderWithInbox();
+
+    act(() => {
+      fakeSocket.trigger("message:updated", {
+        messageId: "m1",
+        conversationId: "c1",
+        content: "edited",
+        gif: null,
+        mentions: [],
+        metadata: {},
+        editedAt: "2024-01-03T00:00:00.000Z",
+      });
+    });
+
+    expect(row(store).lastMessage?.content).toBe("edited");
+    expect(row(store).lastMessage?.editedAt).toBe("2024-01-03T00:00:00.000Z");
+  });
+});
+
 describe("ChatProvider — chat state on unmount", () => {
   const fill = (store: ReturnType<typeof renderChat>["store"]) =>
     act(() => {

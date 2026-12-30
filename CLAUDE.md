@@ -78,7 +78,7 @@ full detail is in [SYNCING.md](SYNCING.md); contributor-facing rules are in [CON
    `requireAuth` on `/auth/change-password` and the account-deletion routes. A request that
    arrives with its own `Authorization` header is never retried by the transport (upstream's push
    reconciliation sends a non-active account's token that way). See SYNCING.md #8.
-9. **Upstream bug fixes we carry** (17 upstream files + 1 new, each with the `Modified from the
+9. **Upstream bug fixes we carry** (17 upstream files + 2 new, each with the `Modified from the
    original @replyke/core source.` header): generic upstream bugs, not Agora behavior — every one is
    an upstream-PR candidate and dissolves when upstream fixes it. Comment threads: `useReplies`
    sends the entity's id (it never worked without it), keeps a stable hook count, retries a failed
@@ -91,8 +91,9 @@ full detail is in [SYNCING.md](SYNCING.md); contributor-facing rules are in [CON
    `useAxiosPrivate` installs one pair for all mounts instead of one per mount. Chat:
    `ChatProvider` refreshes the token once and reconnects after a refused handshake
    (`useChatConnection()` reports what is left), empties the chat slice (`resetChat`) when the
-   last provider unmounts, refetches the unread summary on `conversation:created` and blanks a
-   deleted `lastMessage`; `createGroup` no longer lists the group twice;
+   last provider unmounts, refetches the unread summary on `conversation:created`, and carries a
+   deleted, removed or edited message into the inbox row and (when hidden) into the copies
+   quotes and replies hold (`helpers/hideChatMessage.ts`, new); `createGroup` no longer lists the group twice;
    `useFetchSpaceConversation` returns `loadFailed` / `errorStatus` / `refetch()`. Agora-only
    provider tests live in `chat-context.agora.test.tsx`. See SYNCING.md #9.
 10. **External sign-in status** (3 files — `store/slices/authSlice.ts`, `authThunks.ts`,
