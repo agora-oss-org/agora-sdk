@@ -3,7 +3,8 @@
 // additive Agora* aliases for the public API (divergence #7, see block at EOF).
 // Divergence #11: export setRequestTimeout / getRequestTimeout.
 // Divergence #12: export useUnreadAppNotificationsCount.
-// Divergence #9: export resetChat and useChatConnection. Divergence #14: export useFetchReportFile.
+// Divergence #9: export resetChat, useChatConnection, useFailedMessages, useResyncChatMessages,
+// discardOptimisticMessage and reconcileMessages. Divergence #14: export useFetchReportFile.
 // Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 
 // Helpers & Utilities
@@ -1086,3 +1087,18 @@ export {
   useChatConnection,
   type ChatConnectionValue,
 } from "./context/chat-context";
+
+// ── Agora chat: failed sends and the reconnect read (divergence #9) ──────────
+export {
+  default as useFailedMessages,
+  type UseFailedMessagesProps,
+  type UseFailedMessagesValues,
+} from "./hooks/chat/messages/useFailedMessages";
+export {
+  default as useResyncChatMessages,
+  type ResyncChatMessagesProps,
+} from "./hooks/chat/messages/useResyncChatMessages";
+export {
+  discardOptimisticMessage,
+  reconcileMessages,
+} from "./store/slices/chatSlice";

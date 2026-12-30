@@ -201,7 +201,7 @@ upstream's improvements painless.
    **Don't drop the interceptors when merging upstream** — upstream will keep assuming public reads,
    and nothing in their code will look wrong. The failure mode is silent: reads simply 401.
 
-9. **Upstream bug fixes we carry** — hand edits in 17 upstream files plus 2 new files, each marked
+9. **Upstream bug fixes we carry** — hand edits in 22 upstream files plus 5 new files, each marked
    with a `Modified from the original @replyke/core source.` header (`entityListsApi.ts` already
    had one, extended; the new file carries a "New in the Agora fork" note). These are generic bugs
    in upstream itself, not Agora behavior: every one is an **upstream-PR candidate**, and each
@@ -254,9 +254,9 @@ upstream's improvements painless.
        `latest` record that every mount keeps current. The interceptor bodies are upstream's
        (plus the 401 rule of #3), moved out of the effect into `install()` — on a sync, take
        upstream's changes to the bodies and keep the mount counting around them.
-   - **Chat** (5 files plus 1 new; `chat-context.tsx` and `core/src/index.ts` already diverged). Found by
-     the server's chat-contract audit; the list is
-     `docs/superpowers/specs/2026-12-30-chat-server-handoff.md`.
+   - **Chat** (10 files plus 4 new; `chat-context.tsx` and `core/src/index.ts` already diverged). Found by
+     the server's chat-contract audit (`docs/superpowers/specs/2026-12-30-chat-server-handoff.md`)
+     and by the first app Chat tab (`docs/superpowers/specs/2026-12-30-chat-tab-sdk-changes.md`).
      - `core/src/context/chat-context.tsx`, five fixes, all additions:
        - A `connect_error` handler. socket.io-client retries a network failure by itself but
          stops for good when the server refuses the handshake, which is what an expired token
@@ -295,9 +295,55 @@ upstream's improvements painless.
      - `core/src/hooks/chat/conversations/useFetchSpaceConversation.tsx`: returns
        `loadFailed`, `errorStatus` and `refetch()`. It caught every error and answered the
        same as before it had started. Only the newest request may write.
+     - `core/src/context/conversation-context.tsx` (`ConversationProvider`), four changes:
+       - **Read marks.** Upstream marks the conversation read whenever the newest loaded
+         message changes, whether or not anyone is looking. New prop `autoMarkRead` (default
+         `true`, upstream's behavior) and new context value `markRead(messageId?)`, which
+         shares the effect's one-request-per-message guard. With `autoMarkRead={false}` the
+         provider also leaves the unread badge alone on open and does not register the
+         conversation as active, so unread counts keep counting until `markRead()` is called.
+         `markRead` is on `ConversationContextValue` only; `UseConversationDataValues.mark` is
+         upstream's.
+       - **The read after a reconnect.** Upstream asks only for messages created after the
+         newest held one, reads one page of 100 and never tries again. So an edit, delete or
+         removal missed while the socket was down was never made up for. `catchUpMessages` is
+         replaced by `useResyncChatMessages` (below); a failed read is tried again after 2, 8
+         and 30 seconds.
+       - **Lost access.** A 404 on that read calls `onDeleted`; a 403 calls the new `onLeft`,
+         as does a live `member:left` about the signed-in user.
+       - **`loadMembers`** prop (default `true`): `false` reads no member list and ignores
+         `member:joined`, so `members` stays empty instead of partial.
+     - `core/src/hooks/chat/messages/useResyncChatMessages.ts` (**new file**): reads the main
+       stream from the newest message back to the oldest held one (pages of 100, following
+       `hasMore`) and dispatches `reconcileMessages`. Past 10 pages the held window is
+       replaced by what was read. Thread replies are not read again.
+     - `core/src/store/slices/chatSlice.ts` also gains `reconcileMessages` (takes the
+       server's copies and drops held messages the server no longer lists; keeps unsent
+       entries, thread replies, messages older than the read and ones that arrived during it)
+       and `discardOptimisticMessage`. `failOptimisticMessage` skips an entry the socket
+       already confirmed, and `addOptimisticMessage` replaces a failed entry that has the same
+       `localId` (and does nothing when that message was delivered).
+     - `core/src/hooks/chat/messages/useSendMessage.tsx`: `SendMessageParams.localId`, to
+       retry with the first try's id. Upstream makes a new one per call, so a retry could
+       never be recognized by the server. A retry of a delivered message sends nothing and
+       resolves to it; one still in flight is refused.
+     - `core/src/hooks/chat/messages/useFailedMessages.ts` and
+       `core/src/helpers/pendingChatSends.ts` (**new files**): `retryMessage(localId)` and
+       `discardFailedMessage(localId)`. The helper keeps what each send was asked to post
+       (files included, which the store cannot hold) until it succeeds or is discarded.
+     - `core/src/hooks/chat/messages/useLiveChatMessages.tsx`: returns `loadFailed`,
+       `errorStatus` and `refetch()` for the first page, which failed silently.
+     - `core/src/hooks/chat/conversations/useConversationMembers.tsx`: `enabled` prop.
+     - `core/src/hooks/chat/useConversationData.tsx`: passes the above through to the
+       conversation context.
 
-     The Agora tests for the provider are in `chat-context.agora.test.tsx`; upstream's
-     `chat-context.test.tsx` is untouched.
+     The server's half of the double-send fix is not built yet: it has to store `localId`,
+     return it to the author in the message list and answer a repeated send with the message
+     it has. `reconcileMessages` and `upsertMessage` already match on a returned `localId`.
+
+     The Agora tests are in `chat-context.agora.test.tsx`,
+     `conversation-context.agora.test.tsx`, `chatSlice.agora.test.ts` and
+     `useFailedMessages.agora.test.tsx`; upstream's test files are untouched.
 10. **External sign-in status** — hand edits in 3 files (`authThunks.ts` and `useAuth.ts` already
     carried headers from #3, extended; `authSlice.ts` newly marked):
     - `core/src/store/slices/authSlice.ts`: new `externalAuthStatus`
@@ -478,8 +524,9 @@ mention files to that surface (`useReplies.tsx` most of all) until upstream fixe
 #10 and #11 sit in files that were already on it, plus `authSlice.ts`; #9's notification fix adds
 the three app-notification files, #12 is a new file plus export lines, and #13 adds the three
 space files (`useSpaceData.tsx` most of all). #9's chat fixes are additions inside
-`chat-context.tsx` (already on the surface) plus three chat files, of which only
-`useFetchSpaceConversation.tsx` is restructured; #14 is a new file plus export lines.
+`chat-context.tsx` (already on the surface) plus eight chat files, of which
+`useFetchSpaceConversation.tsx` is restructured and `conversation-context.tsx` has the most
+added to it; #14 is a new file plus export lines.
 
 Each sync may also require adapting a handful of merged-in upstream **test fixtures** — because
 agora runs `tsc` over tests (upstream uses vitest/esbuild, which skips typechecking) and because

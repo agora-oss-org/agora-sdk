@@ -1,5 +1,7 @@
 // Modified from the original @replyke/core source.
-// Modifications Copyright 2026 Jenova Marie — adds the resetChat action (divergence #9).
+// Modifications Copyright 2026 Jenova Marie — adds the resetChat, reconcileMessages and
+// discardOptimisticMessage actions; a retried send reuses its entry; a delivered message is
+// never marked failed (divergence #9).
 // Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 import { createSlice, PayloadAction } from "@reduxjs/toolkit";
 import { resetAccountScopedState } from "../actions";
@@ -458,8 +460,18 @@ const chatSlice = createSlice({
       if (!state.messages[conversationId]) {
         state.messages[conversationId] = emptyBucket();
       }
+      // Agora: a retry reuses the first try's localId. Its failed entry is replaced, and a
+      // message that was delivered after all is left alone.
+      const items = state.messages[conversationId].items;
+      if (message.localId) {
+        const earlier = items.findIndex((m) => m.localId === message.localId);
+        if (earlier !== -1) {
+          if (!items[earlier].id.startsWith("temp-")) return;
+          items.splice(earlier, 1);
+        }
+      }
       // Optimistic messages are always the newest — append to end
-      state.messages[conversationId].items.push(message);
+      items.push(message);
       // Do NOT update cursor IDs — temp IDs are not valid pagination cursors
     },
 
@@ -476,9 +488,105 @@ const chatSlice = createSlice({
       if (!bucket) return;
 
       const message = bucket.items.find((m) => m.localId === localId);
-      if (message) {
+      // Agora: an entry the socket already confirmed was delivered; only its answer was lost.
+      if (message && message.id.startsWith("temp-")) {
         message.sendFailed = true;
       }
+    },
+
+    // Agora: drop an entry that was never sent ("never mind"). A delivered message stays.
+    discardOptimisticMessage(
+      state,
+      action: PayloadAction<{ conversationId: string; localId: string }>
+    ) {
+      const { conversationId, localId } = action.payload;
+      const bucket = state.messages[conversationId];
+      if (!bucket) return;
+      bucket.items = bucket.items.filter(
+        (m) => !(m.localId === localId && m.id.startsWith("temp-"))
+      );
+    },
+
+    /**
+     * Agora: bring the main stream in line with what the server lists now, after a
+     * reconnect. `messages` is every top-level message the server returned from the newest
+     * one back to the oldest one held (`useResyncChatMessages`).
+     *
+     * A held message the server no longer lists is dropped: a removed message is left out
+     * of the list. Kept without a server copy are entries not yet sent, thread replies (the
+     * list holds top-level messages only), messages older than the oldest one returned, and
+     * messages that arrived while the read was under way (not in `heldIds`).
+     *
+     * `replace: true` means the read stopped before it reached the oldest held message, so
+     * the older held messages go and `hasMore` leads back to them.
+     */
+    reconcileMessages(
+      state,
+      action: PayloadAction<{
+        conversationId: string;
+        messages: ChatMessage[];
+        hasMore: boolean;
+        heldIds: string[];
+        replace?: boolean;
+      }>
+    ) {
+      const { conversationId, messages, hasMore, heldIds, replace } =
+        action.payload;
+      if (!state.messages[conversationId]) {
+        state.messages[conversationId] = emptyBucket();
+      }
+      const bucket = state.messages[conversationId];
+      const at = (m: ChatMessage) => new Date(m.createdAt).getTime();
+
+      const fetchedIds = new Set(messages.map((m) => m.id));
+      const fetchedLocalIds = new Set(
+        messages.map((m) => m.localId).filter(Boolean)
+      );
+      const oldestFetchedAt =
+        messages.length > 0 ? Math.min(...messages.map(at)) : null;
+      const checked = new Set(heldIds);
+      const heldById = new Map(bucket.items.map((m) => [m.id, m]));
+
+      const unsent: ChatMessage[] = [];
+      const keptConfirmed: ChatMessage[] = [];
+      for (const held of bucket.items) {
+        if (fetchedIds.has(held.id)) continue;
+        if (held.id.startsWith("temp-")) {
+          // The server's copy of a send whose answer was lost replaces the entry.
+          if (!held.localId || !fetchedLocalIds.has(held.localId)) {
+            unsent.push(held);
+          }
+          continue;
+        }
+        const unverifiable = Boolean(held.parentMessageId) || !checked.has(held.id);
+        const olderThanRead =
+          !replace &&
+          hasMore &&
+          (oldestFetchedAt === null || at(held) <= oldestFetchedAt);
+        if (unverifiable || olderThanRead) keptConfirmed.push(held);
+      }
+
+      const fresh = messages.map((message) => {
+        const held = heldById.get(message.id);
+        if (!held || message.userDeletedAt) return message;
+        // The read asks for neither files nor grants; keep the ones already loaded.
+        return {
+          ...message,
+          ...(message.files === undefined && held.files !== undefined
+            ? { files: held.files }
+            : {}),
+          ...(message.grants === undefined && held.grants !== undefined
+            ? { grants: held.grants }
+            : {}),
+        };
+      });
+
+      bucket.items = [
+        ...[...fresh, ...keptConfirmed].sort((a, b) => at(a) - at(b)),
+        ...unsent,
+      ];
+      bucket.hasMore = hasMore;
+      refreshCursors(bucket);
     },
 
     /**
@@ -702,6 +810,8 @@ export const {
   upsertMessage,
   addOptimisticMessage,
   failOptimisticMessage,
+  discardOptimisticMessage,
+  reconcileMessages,
   removeMessage,
   updateReactions,
   updateGrants,

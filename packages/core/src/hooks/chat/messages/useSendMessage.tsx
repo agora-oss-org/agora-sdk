@@ -1,4 +1,9 @@
+// Modified from the original @replyke/core source.
+// Modifications Copyright 2026 Jenova Marie — a send can reuse an earlier try's localId, and
+// remembers what it was asked to post so it can be retried (divergence #9).
+// Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 import { useCallback } from "react";
+import { useStore } from "react-redux";
 import { useReplykeDispatch, useReplykeSelector } from "../../../store/hooks";
 import {
   addOptimisticMessage,
@@ -15,6 +20,8 @@ import useProject from "../../projects/useProject";
 import { handleError } from "../../../utils/handleError";
 import { SpaceReputationContextParams } from "../../../interfaces/SpaceReputation";
 import { buildSpaceReputationParams } from "../../../utils/spaceReputationParams";
+import type { ReplykeState } from "../../../store/replykeReducers";
+import { forgetSend, rememberSend } from "../../../helpers/pendingChatSends";
 
 export interface SendMessageParams extends SpaceReputationContextParams {
   content?: string;
@@ -24,6 +31,12 @@ export interface SendMessageParams extends SpaceReputationContextParams {
   quotedMessageId?: string | null;
   parentMessageId?: string | null;
   files?: File[];
+  /**
+   * Agora: the `localId` of an earlier try that failed. The retry replaces that entry
+   * and sends the same `localId`, so a server that remembers it answers with the message it
+   * already has. Omit for a new message. See also `useFailedMessages().retryMessage`.
+   */
+  localId?: string;
 }
 
 export interface UseSendMessageProps {
@@ -36,6 +49,7 @@ function useSendMessage({
   const dispatch = useReplykeDispatch();
   const { projectId } = useProject();
   const axios = useAxiosPrivate();
+  const store = useStore<{ replyke: ReplykeState }>();
 
   // Get current user for the optimistic message
   const user = useReplykeSelector(selectUser);
@@ -54,6 +68,7 @@ function useSendMessage({
       spaceReputation,
       spaceReputationId,
       spaceReputationDescendants,
+      localId: earlierLocalId,
     }: SendMessageParams): Promise<ChatMessage> => {
       if (!projectId) throw new Error("No projectId available.");
       if (!conversationId) throw new Error("No conversationId provided.");
@@ -64,7 +79,36 @@ function useSendMessage({
         spaceReputationDescendants,
       });
 
-      const localId = crypto.randomUUID();
+      // Agora: a retry. A first try that was delivered after all, or is still on its way,
+      // must not be posted again.
+      if (earlierLocalId) {
+        const earlier = store
+          .getState()
+          .replyke.chat.messages[conversationId]?.items.find(
+            (m) => m.localId === earlierLocalId
+          );
+        if (earlier && !earlier.id.startsWith("temp-")) return earlier;
+        if (earlier && !earlier.sendFailed) {
+          throw new Error("That message is still being sent.");
+        }
+      }
+
+      const localId = earlierLocalId ?? crypto.randomUUID();
+      rememberSend(localId, {
+        conversationId,
+        params: {
+          content,
+          gif,
+          mentions,
+          metadata,
+          quotedMessageId,
+          parentMessageId,
+          files,
+          spaceReputation,
+          spaceReputationId,
+          spaceReputationDescendants,
+        },
+      });
       const now = new Date().toISOString();
 
       // Insert optimistic message immediately
@@ -136,6 +180,7 @@ function useSendMessage({
 
         const confirmedMsg = response.data as ChatMessage;
         dispatch(upsertMessage(confirmedMsg));
+        forgetSend(localId);
         return confirmedMsg;
       } catch (err) {
         dispatch(failOptimisticMessage({ conversationId, localId }));
@@ -143,7 +188,7 @@ function useSendMessage({
         throw err;
       }
     },
-    [projectId, conversationId, currentUser, axios, dispatch]
+    [projectId, conversationId, currentUser, axios, dispatch, store]
   );
 
   return send;

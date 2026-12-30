@@ -1,3 +1,7 @@
+// Modified from the original @replyke/core source.
+// Modifications Copyright 2026 Jenova Marie — adds `enabled`, so the member list is read only
+// when asked for (divergence #9).
+// Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 import { useCallback, useEffect, useState } from "react";
 import { ConversationMember } from "../../../interfaces/models/ConversationMember";
 import useAxiosPrivate from "../../../config/useAxiosPrivate";
@@ -8,6 +12,8 @@ import { buildSpaceReputationParams } from "../../../utils/spaceReputationParams
 
 export interface UseConversationMembersProps extends SpaceReputationContextParams {
   conversationId: string;
+  /** Agora: `false` skips reading the member list. Default `true`. */
+  enabled?: boolean;
 }
 
 export interface UseConversationMembersValues {
@@ -25,6 +31,7 @@ export interface UseConversationMembersValues {
 
 function useConversationMembers({
   conversationId,
+  enabled = true,
   spaceReputation,
   spaceReputationId,
   spaceReputationDescendants,
@@ -43,7 +50,7 @@ function useConversationMembers({
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    if (!projectId || !conversationId) return;
+    if (!projectId || !conversationId || !enabled) return;
 
     const fetch = async () => {
       setLoading(true);
@@ -62,7 +69,7 @@ function useConversationMembers({
     };
 
     fetch();
-  }, [projectId, conversationId, reputationKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [projectId, conversationId, reputationKey, enabled]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const addMember = useCallback(
     async ({ userId }: { userId: string }) => {

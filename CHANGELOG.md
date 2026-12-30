@@ -11,6 +11,47 @@ describe how the `@agora-sdk/*` packages diverge from upstream. See
 
 ## [Unreleased]
 
+Changes asked for by the first app Chat tab
+(`docs/superpowers/specs/2026-12-30-chat-tab-sdk-changes.md`). Upstream bug fixes we carry
+(divergence #9, see SYNCING.md).
+
+### Added
+
+- **Read marks can follow the reader.** `ConversationProvider` takes `autoMarkRead` (default
+  `true`, as before). With `false` it marks nothing by itself, and the conversation context's
+  new `markRead(messageId?)` marks the given message, or the newest confirmed one. One request
+  per message. With `false` the provider also stops clearing the unread badge on open and
+  stops holding back unread counts while it is mounted; both now wait for `markRead()`.
+- **Retry or drop a failed send.** `retryMessage(localId)` sends a failed message again in
+  place, with the same `localId` and the same files; `discardFailedMessage(localId)` drops
+  it. Both are on the conversation context and on the new `useFailedMessages()` hook.
+  `useSendMessage` accepts a `localId` for the same purpose. New `discardOptimisticMessage`
+  action.
+- **A failed first page of messages is reported.** `useLiveChatMessages` and the conversation
+  context return `loadFailed`, `errorStatus` and `refetch()`.
+- **`onLeft`** on `ConversationProvider`: called when the signed-in user is no longer in the
+  conversation (a `member:left` about them, or a 403 on the read after a reconnect).
+- **`loadMembers`** on `ConversationProvider` (default `true`) and `enabled` on
+  `useConversationMembers`: `false` reads no member list.
+- `useResyncChatMessages()` and the `reconcileMessages` action, which the provider uses after
+  a reconnect.
+
+### Fixed
+
+- **A message hidden or edited while the socket was down no longer keeps its old words.**
+  After a reconnect `ConversationProvider` reads its loaded messages again, not only newer
+  ones: it takes the server's copy of each and drops the ones the server no longer lists (a
+  removed message). It follows `hasMore`, so a long absence leaves no hole, and it tries a
+  failed read again after 2, 8 and 30 seconds. Thread replies are not read again.
+- **A conversation deleted while the socket was down is noticed**: a 404 on that read calls
+  `onDeleted`.
+- **A delivered message is no longer marked `sendFailed`** when its HTTP answer is lost after
+  the socket already confirmed it.
+- **A retry no longer posts a delivered message again or adds a second entry**: a send with
+  the `localId` of a delivered message sends nothing and resolves to that message. Posting
+  twice when neither the answer nor the event arrived still needs the server to remember
+  `localId`; the SDK already sends the same one and matches on it when the server returns it.
+
 ## [2.2.1] - 2026-12-30
 
 More chat fixes from the server's audit, after its inbox change. Upstream bug fixes we carry

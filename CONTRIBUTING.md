@@ -57,7 +57,8 @@ authoritative list, with file paths; in short:
    a token on every content route. Never "fix" this toward upstream's public reads.
 9. **Upstream bug fixes we carry** — comment threads (`useReplies` and friends), mentions, the
    notification list's failed first page, `useAxiosPrivate`'s one shared interceptor pair, and
-   chat (reconnecting after a refused handshake, the inbox, `useFetchSpaceConversation`).
+   chat (reconnecting after a refused handshake, the inbox, `useFetchSpaceConversation`,
+   `ConversationProvider`'s read marks and reconnect read, retrying a failed send).
    Each is an upstream-PR candidate and dissolves when upstream fixes it.
 10. **External sign-in status** — `externalAuthStatus` / `externalAuthError` on `useAuth()`.
 11. **Default request timeout** — 30 seconds, `setRequestTimeout(ms)` to change it.

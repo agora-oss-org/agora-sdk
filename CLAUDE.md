@@ -78,7 +78,7 @@ full detail is in [SYNCING.md](SYNCING.md); contributor-facing rules are in [CON
    `requireAuth` on `/auth/change-password` and the account-deletion routes. A request that
    arrives with its own `Authorization` header is never retried by the transport (upstream's push
    reconciliation sends a non-active account's token that way). See SYNCING.md #8.
-9. **Upstream bug fixes we carry** (17 upstream files + 2 new, each with the `Modified from the
+9. **Upstream bug fixes we carry** (22 upstream files + 5 new, each with the `Modified from the
    original @replyke/core source.` header): generic upstream bugs, not Agora behavior — every one is
    an upstream-PR candidate and dissolves when upstream fixes it. Comment threads: `useReplies`
    sends the entity's id (it never worked without it), keeps a stable hook count, retries a failed
@@ -94,8 +94,14 @@ full detail is in [SYNCING.md](SYNCING.md); contributor-facing rules are in [CON
    last provider unmounts, refetches the unread summary on `conversation:created`, and carries a
    deleted, removed or edited message into the inbox row and (when hidden) into the copies
    quotes and replies hold (`helpers/hideChatMessage.ts`, new); `createGroup` no longer lists the group twice;
-   `useFetchSpaceConversation` returns `loadFailed` / `errorStatus` / `refetch()`. Agora-only
-   provider tests live in `chat-context.agora.test.tsx`. See SYNCING.md #9.
+   `useFetchSpaceConversation` returns `loadFailed` / `errorStatus` / `refetch()`.
+   `ConversationProvider` takes `autoMarkRead` / `loadMembers` / `onLeft` and exposes
+   `markRead()`, `loadFailed` / `errorStatus` / `refetch()`, `retryMessage()` and
+   `discardFailedMessage()`; after a reconnect it reads the loaded messages again
+   (`useResyncChatMessages`, new → `reconcileMessages`) instead of only newer ones;
+   `useSendMessage` accepts a `localId` to retry with (`useFailedMessages`,
+   `helpers/pendingChatSends.ts`, both new). Agora-only tests live in `*.agora.test.ts(x)`
+   files. See SYNCING.md #9.
 10. **External sign-in status** (3 files — `store/slices/authSlice.ts`, `authThunks.ts`,
     `hooks/auth/useAuth.ts`): `useAuth()` returns `externalAuthStatus` / `externalAuthError`, so an
     app can tell a refused `signedToken` from one still being checked. Additive. See SYNCING.md #10.

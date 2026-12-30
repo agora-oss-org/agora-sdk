@@ -1,4 +1,8 @@
-import { useCallback, useEffect, useRef } from "react";
+// Modified from the original @replyke/core source.
+// Modifications Copyright 2026 Jenova Marie — reports a failed first page (loadFailed,
+// errorStatus) and adds refetch (divergence #9).
+// Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useReplykeDispatch, useReplykeSelector } from "../../../store/hooks";
 import {
   selectMessages,
@@ -37,6 +41,12 @@ export interface UseLiveChatMessagesValues {
   loading: boolean;
   hasMore: boolean;
   loadOlder: () => Promise<void>;
+  /** Agora: true when the first page failed to load. False while loading and after a success. */
+  loadFailed: boolean;
+  /** Agora: the HTTP status of that failure, or null (no failure, or no response at all). */
+  errorStatus: number | null;
+  /** Agora: load the first page again. Never rejects; read `loadFailed` after. */
+  refetch: () => Promise<void>;
 }
 
 /**
@@ -62,6 +72,10 @@ function useLiveChatMessages({
   const fetchMany = useFetchManyChatMessages();
 
   const isThread = Boolean(parentId);
+
+  // Agora: how the latest first-page load failed, if it did.
+  const [loadFailure, setLoadFailure] = useState<{ status: number | null } | null>(null);
+  const latestFirstLoad = useRef(0);
 
   // Read from the correct Redux bucket
   const mainMessages = useReplykeSelector(selectMessages(conversationId));
@@ -91,8 +105,8 @@ function useLiveChatMessages({
   // `before` is an ISO 8601 timestamp — the server queries messages created
   // before this point in time (not a UUID cursor).
   const fetchPage = useCallback(
-    async (before: string | null) => {
-      if (!projectId || !conversationId) return;
+    async (before: string | null): Promise<{ status: number | null } | null> => {
+      if (!projectId || !conversationId) return null;
 
       try {
         const { messages: items, hasMore: more } = await fetchMany({
@@ -121,32 +135,39 @@ function useLiveChatMessages({
           ascending.forEach((msg) => dispatch(upsertMessage(msg)));
           dispatch(setMessagesHasMore({ conversationId, hasMore: more }));
         }
+        return null;
       } catch (err) {
         handleError(err, "Failed to load messages");
+        return { status: (err as any)?.response?.status ?? null };
       }
     },
     [projectId, conversationId, parentId, isThread, limit, includeFiles, includeGrants, fetchMany, dispatch]
   );
 
   // Initial fetch on mount
+  const initialFetch = useCallback(async () => {
+    if (!projectId || !conversationId) return;
+    const request = ++latestFirstLoad.current;
+    setLoadFailure(null);
+
+    if (isThread) {
+      dispatch(setThreadLoading({ parentMessageId: parentId!, loading: true }));
+    } else {
+      dispatch(setMessagesLoading({ conversationId, loading: true }));
+    }
+
+    const failure = await fetchPage(null);
+    if (request === latestFirstLoad.current) setLoadFailure(failure);
+
+    if (isThread) {
+      dispatch(setThreadLoading({ parentMessageId: parentId!, loading: false }));
+    } else {
+      dispatch(setMessagesLoading({ conversationId, loading: false }));
+    }
+  }, [projectId, conversationId, parentId, isThread, fetchPage, dispatch]);
+
   useEffect(() => {
     if (!projectId || !conversationId) return;
-
-    const initialFetch = async () => {
-      if (isThread) {
-        dispatch(setThreadLoading({ parentMessageId: parentId!, loading: true }));
-      } else {
-        dispatch(setMessagesLoading({ conversationId, loading: true }));
-      }
-
-      await fetchPage(null);
-
-      if (isThread) {
-        dispatch(setThreadLoading({ parentMessageId: parentId!, loading: false }));
-      } else {
-        dispatch(setMessagesLoading({ conversationId, loading: false }));
-      }
-    };
 
     initialFetch();
     // Re-runs on the conversation/thread identity AND on the two include
@@ -154,7 +175,8 @@ function useLiveChatMessages({
     // (or `includeFiles`) on a mounted hook has to refetch, or the caller has
     // toggled a prop that silently does nothing until the conversation changes.
     //
-    // `fetchPage` is deliberately left out even though it is called here. It is
+    // `fetchPage` (and `initialFetch`, which wraps it) is deliberately left out
+    // even though it is called here. It is
     // a `useCallback` over exactly these deps plus `fetchMany`/`dispatch`, so
     // listing it would add nothing but the risk of a refetch loop if either of
     // those two ever stops being stable. The two flags are primitives, so no
@@ -209,7 +231,15 @@ function useLiveChatMessages({
     dispatch(setMessagesLoading({ conversationId, loading: false }));
   }, [loading, hasMore, isThread, parentId, projectId, conversationId, limit, includeFiles, includeGrants, fetchMany, dispatch, fetchPage]);
 
-  return { messages, loading, hasMore, loadOlder };
+  return {
+    messages,
+    loading,
+    hasMore,
+    loadOlder,
+    loadFailed: loadFailure !== null,
+    errorStatus: loadFailure?.status ?? null,
+    refetch: initialFetch,
+  };
 }
 
 export default useLiveChatMessages;
