@@ -78,7 +78,7 @@ full detail is in [SYNCING.md](SYNCING.md); contributor-facing rules are in [CON
    `requireAuth` on `/auth/change-password` and the account-deletion routes. A request that
    arrives with its own `Authorization` header is never retried by the transport (upstream's push
    reconciliation sends a non-active account's token that way). See SYNCING.md #8.
-9. **Upstream bug fixes we carry** (22 upstream files + 5 new, each with the `Modified from the
+9. **Upstream bug fixes we carry** (23 upstream files + 5 new, each with the `Modified from the
    original @replyke/core source.` header): generic upstream bugs, not Agora behavior — every one is
    an upstream-PR candidate and dissolves when upstream fixes it. Comment threads: `useReplies`
    sends the entity's id (it never worked without it), keeps a stable hook count, retries a failed
@@ -96,6 +96,9 @@ full detail is in [SYNCING.md](SYNCING.md); contributor-facing rules are in [CON
    deleted, removed or edited message into the inbox row and (when hidden) into the copies
    quotes and replies hold (`helpers/hideChatMessage.ts`, new); `createGroup` no longer lists the group twice;
    `useFetchSpaceConversation` returns `loadFailed` / `errorStatus` / `refetch()`.
+   Deleting an entity: every delete path takes it out of **all** entity lists in the store
+   (`removeEntityFromAllLists`), and the entity context's `deleteEntity` rejects on failure
+   and sets the entity to `null` (**breaking**; three upstream test assertions adapted).
    `ConversationProvider` takes `autoMarkRead` / `loadMembers` / `onLeft` and exposes
    `markRead()`, `loadFailed` / `errorStatus` / `refetch()`, `retryMessage()` and
    `discardFailedMessage()`; after a reconnect it reads the loaded messages again

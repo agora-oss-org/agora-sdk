@@ -201,7 +201,7 @@ upstream's improvements painless.
    **Don't drop the interceptors when merging upstream** — upstream will keep assuming public reads,
    and nothing in their code will look wrong. The failure mode is silent: reads simply 401.
 
-9. **Upstream bug fixes we carry** — hand edits in 22 upstream files plus 5 new files, each marked
+9. **Upstream bug fixes we carry** — hand edits in 23 upstream files plus 5 new files, each marked
    with a `Modified from the original @replyke/core source.` header (`entityListsApi.ts` already
    had one, extended; the new file carries a "New in the Agora fork" note). These are generic bugs
    in upstream itself, not Agora behavior: every one is an **upstream-PR candidate**, and each
@@ -247,6 +247,24 @@ upstream's improvements painless.
        uploads it is the JSON mutation as before. The upload goes through the axios client,
        so it has no default timeout (#11). Asked for in
        `docs/superpowers/specs/2026-12-30-post-images-sdk-changes.md`; tests in
+       `useEntityListActions.agora.test.tsx`.
+   - **Deleting an entity** (1 newly headed file, 2 already diverged):
+     - `core/src/store/slices/entityListsSlice.ts`: new `removeEntityFromAllLists({ entityId })`
+       reducer. Upstream's `removeEntity` takes the entity out of the one list named, so the
+       same post stayed in the other lists in the store (a feed, a space's posts, a profile)
+       until their next load.
+     - `core/src/hooks/entity-lists/useEntityListActions.ts`: `deleteEntity` dispatches it
+       instead of `removeEntity` (`useEntityList().deleteEntity` goes through it).
+     - `core/src/hooks/entities/useEntityData.tsx` (so `EntityProvider` / `useEntity()`):
+       `deleteEntity` **rejects** when the request fails and leaves the entity as it was
+       (upstream logs and resolves, so a refused delete looked done); on success the entity
+       becomes `null` — "gone" — where upstream set `undefined`, which reads as "loading";
+       it dispatches `removeEntityFromAllLists` and invalidates the list cache tags as the
+       list delete does; and it does not load the deleted entity again (upstream's fetch
+       effect put it back from its cache when the hook was given an id). **Breaking** for a
+       caller that relied on the resolve or on `undefined`. Three assertions in upstream's
+       `useEntityData.test.tsx` / `entity-context.test.tsx` are adapted to this (marked
+       `Agora:`); the rest is in `useEntityData.agora.test.tsx` and
        `useEntityListActions.agora.test.tsx`.
    - **Notifications** (3 files):
      - `core/src/hooks/app-notifications/useAppNotificationsActions.ts`,

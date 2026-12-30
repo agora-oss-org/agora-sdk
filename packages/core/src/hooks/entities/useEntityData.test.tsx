@@ -131,6 +131,7 @@ describe("useEntityData", () => {
     expect(axiosPrivate.calls("patch")).toHaveLength(0);
   });
 
+  // Agora: a deleted entity is null ("gone"), not undefined ("loading") — divergence #9.
   it("deletes the entity via deleteEntity and clears local state", async () => {
     const entity = makeEntity({ id: "entity-1" });
 
@@ -144,13 +145,14 @@ describe("useEntityData", () => {
       await result.current.deleteEntity();
     });
 
-    expect(result.current.entity).toBeUndefined();
+    expect(result.current.entity).toBeNull();
 
     const [call] = axiosPrivate.calls("delete");
     expect(call.url).toBe("/test-project/entities/entity-1");
   });
 
-  it("does not throw when deleteEntity's request fails", async () => {
+  // Agora: a failed delete rejects and leaves the entity as it was — divergence #9.
+  it("rejects when deleteEntity's request fails", async () => {
     const entity = makeEntity({ id: "entity-1" });
 
     const { result, axiosPrivate } = renderHookWithAxios(() =>
@@ -159,10 +161,14 @@ describe("useEntityData", () => {
 
     axiosPrivate.mockError("delete", 500, { message: "Internal error" });
 
-    await expect(
-      act(async () => {
-        await result.current.deleteEntity();
-      }),
-    ).resolves.not.toThrow();
+    let error: unknown;
+    await act(async () => {
+      await result.current.deleteEntity().catch((err) => {
+        error = err;
+      });
+    });
+    expect(error).toMatchObject({ response: { status: 500 } });
+
+    expect(result.current.entity).toEqual(entity);
   });
 });

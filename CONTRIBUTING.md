@@ -58,7 +58,8 @@ authoritative list, with file paths; in short:
 9. **Upstream bug fixes we carry** — comment threads (`useReplies` and friends), mentions, the
    notification list's failed first page, `useAxiosPrivate`'s one shared interceptor pair, and
    chat (reconnecting after a refused handshake, the inbox, `useFetchSpaceConversation`,
-   `ConversationProvider`'s read marks and reconnect read, retrying a failed send).
+   `ConversationProvider`'s read marks and reconnect read, retrying a failed send), and
+   deleting an entity (gone from every list; the entity context's delete rejects on failure).
    Each is an upstream-PR candidate and dissolves when upstream fixes it.
 10. **External sign-in status** — `externalAuthStatus` / `externalAuthError` on `useAuth()`.
 11. **Default request timeout** — 30 seconds, `setRequestTimeout(ms)` to change it.

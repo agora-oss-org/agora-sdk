@@ -1,3 +1,7 @@
+// Modified from the original @replyke/core source.
+// Modifications Copyright 2026 Jenova Marie — removeEntityFromAllLists, so a deleted entity
+// leaves every list that holds it (divergence #9).
+// Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 import { createSlice, PayloadAction, createSelector } from "@reduxjs/toolkit";
 import { resetAccountScopedState } from "../actions";
 import type { ReplykeState } from '../replykeReducers';
@@ -401,6 +405,20 @@ export const entityListsSlice = createSlice({
       list.entities = list.entities.filter((e) => e.id !== entityId);
     },
 
+    // Remove an entity from every list that holds it (a deleted entity is gone everywhere)
+    removeEntityFromAllLists: (
+      state,
+      action: PayloadAction<{ entityId: string }>
+    ) => {
+      const { entityId } = action.payload;
+
+      for (const list of Object.values(state.lists)) {
+        if (list.entities.some((e) => e.id === entityId)) {
+          list.entities = list.entities.filter((e) => e.id !== entityId);
+        }
+      }
+    },
+
     // Update keywords filters (special case due to complexity)
     updateKeywordsFilters: (
       state,
@@ -518,6 +536,7 @@ export const {
   setEntityListError,
   addEntity,
   removeEntity,
+  removeEntityFromAllLists,
   updateKeywordsFilters,
   cleanupList,
   cleanupOldLists,

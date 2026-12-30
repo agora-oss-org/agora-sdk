@@ -3,6 +3,9 @@
 // accepts an optional `include` and forwards it to the single-entity fetch hooks, so a detail view
 // can load related data such as the entity author (include=["user"]). `include` is also folded into
 // the fetch cache key so changing it re-fetches. Additive and backward-compatible.
+// deleteEntity rejects when the request fails, sets the entity to null (not undefined) when it
+// succeeds, takes the entity out of every entity list in the store, and does not load it again
+// (divergence #9).
 // Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -14,6 +17,10 @@ import useDeleteEntity from "./useDeleteEntity";
 
 import { Entity, EntityIncludeParam } from "../../interfaces/models/Entity";
 import { handleError } from "../../utils/handleError";
+import useProject from "../projects/useProject";
+import { useReplykeDispatch } from "../../store/hooks";
+import { removeEntityFromAllLists } from "../../store/slices/entityListsSlice";
+import { entityListsApi } from "../../store/api/entityListsApi";
 
 export type UseEntityDataProps =
   | {
@@ -76,6 +83,13 @@ function useEntityData({
 
   const updateEntity = useUpdateEntity();
   const deleteEntity = useDeleteEntity();
+  const dispatch = useReplykeDispatch();
+  const { projectId } = useProject();
+
+  // The identifiers this hook was pointed at when its entity was deleted, so the fetch effect
+  // below does not load the deleted entity again (from its cache or from the server).
+  const deletedKeyRef = useRef<string | null>(null);
+  const identifierKey = `${entityId ?? ""}-${foreignId ?? ""}-${shortId ?? ""}`;
 
   const handleUpdateEntity = useCallback(
     async ({ update }: Pick<UpdateEntityProps, "update">) => {
@@ -99,15 +113,36 @@ function useEntityData({
 
     try {
       await deleteEntity({ entityId: entity.id });
-      setEntity(undefined);
     } catch (err) {
+      // The entity stays as it was, and the caller is told.
       handleError(err, "Failed to delete entity");
+      throw err;
     }
-  }, [entity, deleteEntity]);
+
+    deletedKeyRef.current = identifierKey;
+    entityCache.current = {};
+    // null is "gone"; undefined would read as "still loading".
+    setEntity(null);
+
+    // What the entity lists' own delete does: out of every list, and their caches are stale.
+    dispatch(removeEntityFromAllLists({ entityId: entity.id }));
+    if (projectId) {
+      dispatch(
+        entityListsApi.util.invalidateTags([
+          { type: "Entity", id: entity.id },
+          { type: "Entity", id: `${projectId}-all-LIST` },
+        ]),
+      );
+    }
+  }, [entity, deleteEntity, dispatch, projectId, identifierKey]);
 
   useEffect(() => {
     const handleFetchEntity = async () => {
       if (!foreignId && !entityId && !shortId) return;
+
+      // Deleted through this hook: stay "gone" until it is pointed at another entity.
+      if (deletedKeyRef.current === identifierKey) return;
+      deletedKeyRef.current = null;
 
       if (entity && entityId && entity.id === entityId) return;
       if (entity && foreignId && entity.foreignId === foreignId) return;

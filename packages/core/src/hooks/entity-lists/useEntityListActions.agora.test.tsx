@@ -1,5 +1,6 @@
 // New in the Agora fork — no upstream counterpart.
-// Agora-only tests: an entity list's create with images or files (divergence #9).
+// Agora-only tests: an entity list's create with images or files, and its delete taking the
+// entity out of every list (divergence #9).
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { act, cleanup, waitFor } from "@testing-library/react";
 
@@ -15,7 +16,12 @@ import {
 } from "../../test-utils";
 import { useEntityListActions } from "./useEntityListActions";
 import useEntityList from "./useEntityList";
-import { initializeList, selectEntityListEntities } from "../../store/slices/entityListsSlice";
+import {
+  initializeList,
+  selectEntityListEntities,
+  setEntityListEntities,
+} from "../../store/slices/entityListsSlice";
+import { makeEntity } from "../../test-utils";
 
 let fetchHandle: FetchMockHandle;
 let axiosPrivate: AxiosMockHandle;
@@ -152,5 +158,52 @@ describe("useEntityList createEntity with images (Agora)", () => {
     expect(form.get("spaceId")).toBe("space-1");
     expect(form.getAll("images.files")).toHaveLength(1);
     expect(result.current.entities[0].files).toEqual([stored]);
+  });
+});
+
+describe("useEntityListActions deleteEntity (Agora)", () => {
+  it("takes the entity out of every list that holds it, not only the one named", async () => {
+    const entity = makeEntity({ id: "e1" });
+    const other = makeEntity({ id: "e2" });
+    const { result, store } = renderHookWithStore(() => useEntityListActions(), {
+      projectId: "test-project",
+    });
+    act(() => {
+      store.dispatch(setEntityListEntities({ listId: "feed", entities: [entity, other] }));
+      store.dispatch(setEntityListEntities({ listId: "space", entities: [entity] }));
+      store.dispatch(setEntityListEntities({ listId: "profile", entities: [other, entity] }));
+    });
+
+    fetchHandle.fetchMock.mockResolvedValueOnce(
+      new Response("OK", { status: 200, headers: { "content-type": "text/plain" } }),
+    );
+    await act(async () => {
+      await result.current.deleteEntity("space", { entityId: "e1" });
+    });
+
+    const ids = (listId: string) =>
+      selectEntityListEntities(store.getState(), listId).map((e) => e.id);
+    expect(ids("feed")).toEqual(["e2"]);
+    expect(ids("space")).toEqual([]);
+    expect(ids("profile")).toEqual(["e2"]);
+  });
+
+  it("leaves every list alone when the delete is refused", async () => {
+    const entity = makeEntity({ id: "e1" });
+    const { result, store } = renderHookWithStore(() => useEntityListActions(), {
+      projectId: "test-project",
+    });
+    act(() => {
+      store.dispatch(setEntityListEntities({ listId: "feed", entities: [entity] }));
+      store.dispatch(setEntityListEntities({ listId: "space", entities: [entity] }));
+    });
+
+    fetchHandle.fetchMock.mockResolvedValueOnce(jsonResponse({ code: "entity/forbidden" }, 403));
+    await expect(
+      result.current.deleteEntity("space", { entityId: "e1" }),
+    ).rejects.toBeTruthy();
+
+    expect(selectEntityListEntities(store.getState(), "feed")).toHaveLength(1);
+    expect(selectEntityListEntities(store.getState(), "space")).toHaveLength(1);
   });
 });

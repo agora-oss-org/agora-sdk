@@ -110,7 +110,8 @@ describe("EntityProvider", () => {
       await result.current.deleteEntity!();
     });
 
-    expect(result.current.entity).toBeUndefined();
+    // Agora: a deleted entity is null ("gone"), not undefined — divergence #9.
+    expect(result.current.entity).toBeNull();
 
     const [call] = axiosPrivate.calls("delete");
     expect(call.url).toBe("/test-project/entities/entity-1");

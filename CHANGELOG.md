@@ -20,6 +20,23 @@ describe how the `@agora-sdk/*` packages diverge from upstream. See
   so read it as `counts.hug ?? 0`. The optimistic comment built by `createComment` counts a
   `hug` auto-reaction.
 
+### Changed
+
+- **The entity context's `deleteEntity` reports failure** (divergence #9, see SYNCING.md;
+  `docs/superpowers/specs/2026-12-30-post-delete-sdk-changes.md`). `useEntity().deleteEntity()`
+  (`useEntityData`) now **rejects** when the request fails and leaves the entity as it was;
+  it used to log and resolve. On success the entity becomes `null` ("gone") where it used to
+  become `undefined` ("loading"), and the hook no longer loads the deleted entity again.
+  **Breaking** for a caller that relied on either.
+
+### Fixed
+
+- **A deleted entity leaves every list in the store** (divergence #9). `useEntityListActions()
+  .deleteEntity`, `useEntityList().deleteEntity` and the entity context's `deleteEntity` took
+  the entity out of one list or none, so the same post stayed in a feed, a space's posts or a
+  profile until their next load. New `removeEntityFromAllLists` reducer in the entity-lists
+  slice.
+
 ## [2.3.0] - 2026-12-30
 
 Changes asked for by the first app Chat tab

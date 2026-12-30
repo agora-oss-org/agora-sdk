@@ -1,6 +1,7 @@
 // Modified from the original @replyke/core source.
 // Modifications Copyright 2026 Jenova Marie — createEntity forwards `mentions`, and sends
-// `images` / `files` through useCreateEntity's multipart request (divergence #9).
+// `images` / `files` through useCreateEntity's multipart request; deleteEntity takes the entity
+// out of every list in the store, not only the one named (divergence #9).
 // Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE files.
 import { useCallback } from "react";
 import { useReplykeDispatch } from "../../store/hooks";
@@ -10,7 +11,7 @@ import {
   setEntityListHasMore,
   setEntityListError,
   addEntity,
-  removeEntity,
+  removeEntityFromAllLists,
 } from "../../store/slices/entityListsSlice";
 import {
   useLazyFetchEntitiesQuery,
@@ -284,8 +285,8 @@ export function useEntityListActions(): UseEntityListActionsValues {
           entityId: options.entityId,
         }).unwrap();
 
-        // Remove from the list
-        dispatch(removeEntity({ listId, entityId: options.entityId }));
+        // Remove from every list that holds it, not only this one
+        dispatch(removeEntityFromAllLists({ entityId: options.entityId }));
       } catch (err) {
         handleErrorUtil(err, "Failed to delete entity");
         throw err;
